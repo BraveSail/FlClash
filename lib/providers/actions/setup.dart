@@ -832,11 +832,19 @@ class SetupAction extends _$SetupAction {
   }) async {
     var profile = ref.read(currentProfileProvider) ?? recoverMissingProfile();
     // A refresh failure is surfaced by safeRun; setup keeps the old profile.
+    final managed = profile != null && isHubProfile(profile);
+    final pendingHub =
+        managed &&
+        !await File(
+          await appPath.getProfilePath(profile.id.toString()),
+        ).exists();
     final nextProfile = await globalState.safeRun(
-      () => profile?.checkAndUpdateAndCopy(
-        validate: (path, key) => _core.validateProfile(path, key),
-        storeHub: (id, {path}) => _core.storeHubProfile(id, path: path),
-      ),
+      () async => managed
+          ? null
+          : profile?.checkAndUpdateAndCopy(
+              validate: (path, key) => _core.validateProfile(path, key),
+              storeHub: (id, {path}) => _core.storeHubProfile(id, path: path),
+            ),
     );
     if (nextProfile != null) {
       profile = nextProfile;
@@ -853,7 +861,9 @@ class SetupAction extends _$SetupAction {
     final networkSetting = ref.read(networkSettingProvider);
     SetupState? setupState;
     final realProfile = await globalState.safeRun(() async {
-      final state = await ref.read(setupStateProvider(profile?.id).future);
+      final state = await ref.read(
+        setupStateProvider(pendingHub ? null : profile?.id).future,
+      );
       setupState = state;
       return getProfile(setupState: state, patchConfig: realPatchConfig);
     }, title: 'build profile');
@@ -862,7 +872,10 @@ class SetupAction extends _$SetupAction {
       return _SetupTaskResult.failed;
     }
     final scriptId =
-        profile?.scriptId != null && !profileFailed && realProfile.base == null
+        !pendingHub &&
+            profile?.scriptId != null &&
+            !profileFailed &&
+            realProfile.base == null
         ? profile?.id
         : null;
     final setupParams = _setupParams.copyWith(

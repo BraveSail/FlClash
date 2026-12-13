@@ -11,8 +11,12 @@ import (
 	"strconv"
 	"sync"
 
+	meshident "github.com/metacubex/mihomo/component/mesh"
+	"github.com/metacubex/mihomo/component/meshclaims"
 	"github.com/metacubex/mihomo/config"
 	"github.com/metacubex/mihomo/constant"
+	"github.com/metacubex/mihomo/hub/executor"
+
 	"go.yaml.in/yaml/v3"
 )
 
@@ -84,12 +88,41 @@ func handleStoreHubProfile(params StoreHubParams) (bool, error) {
 	}
 	configMu.Lock()
 	defer configMu.Unlock()
+	if params.Source == "revoked" && params.Path == "" {
+		hubStoreMu.Lock()
+		defer hubStoreMu.Unlock()
+		_, cache := hubProfilePaths(constant.Path.HomeDir(), params.ProfileID)
+		old, err := readOptionalFile(cache)
+		if err != nil || old == nil {
+			return false, err
+		}
+		var state hubDirectory
+		if err = json.Unmarshal(old, &state); err != nil {
+			return false, err
+		}
+		if params.Revision > 0 && state.Revision > params.Revision {
+			return false, nil
+		}
+		if appliedHubProfileID.Load() == params.ProfileID {
+			meshclaims.Withdraw(meshclaims.Current())
+		}
+		if state.Directory == nil {
+			return false, nil
+		}
+		state.Directory.ValidUntil = 1
+		state.ETag = ""
+		next, err := json.Marshal(state)
+		if err != nil {
+			return false, err
+		}
+		return false, replaceHubFile(cache, next, 0600)
+	}
 	if params.Check {
 		block, err := loadHubDirectory(params.ProfileID)
 		if err != nil {
 			return false, err
 		}
-		return block != nil, nil
+		return block != nil && block.ValidUntil != 1, nil
 	}
 	return storeHubVersion(constant.Path.HomeDir(), params.ProfileID, body, params)
 }
@@ -169,9 +202,12 @@ func storeHubVersion(home string, id int64, body []byte, params StoreHubParams) 
 		return false, err
 	}
 	var prior hubDirectory
-	if !migrate && params.Revision > 0 && json.Unmarshal(oldState, &prior) == nil && prior.ProfileHash == sha256.Sum256(previous) {
+	if !migrate && (params.Revision > 0 || params.Source == "poll" || params.Source == "watch") && json.Unmarshal(oldState, &prior) == nil && prior.ProfileHash == sha256.Sum256(previous) {
 		if params.Revision < prior.Revision {
 			return false, errors.New("stale hub revision")
+		}
+		if params.Revision > 0 && params.Revision == prior.Revision && prior.ETag != "" && params.ETag != "" && (params.ETag != prior.ETag || !bytes.Equal(body, previous)) {
+			return false, errors.New("conflicting hub revision")
 		}
 		if params.Revision == prior.Revision && params.ETag != "" && prior.ETag == params.ETag && bytes.Equal(body, previous) {
 			return false, nil
@@ -183,8 +219,28 @@ func storeHubVersion(home string, id int64, body []byte, params StoreHubParams) 
 	}
 	if !migrate {
 		visible.Mesh = source.Mesh
-		if _, err := config.ParseRawConfig(visible); err != nil {
+		if params.Revision > 0 && !newProfile && newState && source.Mesh != nil && currentConfig != nil && appliedHubProfileID.Load() == id {
+			if _, e := os.Stat(cache + ".pending"); os.IsNotExist(e) {
+				next, e := config.PrepareMesh(source.Mesh, currentConfig.MeshSession.ReservedPorts())
+				if e != nil {
+					return false, e
+				}
+				if e = executor.ApplyMesh(next, func() error { return replaceHubFile(cache, state, 0600) }); e != nil {
+					return false, e
+				}
+				currentConfig.MeshSession = next
+				if reg := meshident.Running(); reg != nil {
+					reg.NoteChannelRoute(params.Source)
+					reg.NoteApply(params.ETag)
+				}
+				scheduleReclaimOwnership()
+				return false, nil
+			}
+		}
+		if candidate, err := config.ParseRawConfig(visible); err != nil {
 			return false, fmt.Errorf("invalid hub candidate: %w", err)
+		} else {
+			candidate.MeshSession.Close()
 		}
 		if len(previous) > 0 && appliedHubProfileID.Load() == id {
 			if _, err := os.Stat(cache + ".pending"); errors.Is(err, os.ErrNotExist) {

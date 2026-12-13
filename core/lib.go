@@ -15,6 +15,7 @@ import (
 	"syscall"
 
 	"github.com/metacubex/mihomo/component/dialer"
+	"github.com/metacubex/mihomo/component/peerdirectory"
 	"github.com/metacubex/mihomo/component/process"
 	"github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/dns"
@@ -118,6 +119,12 @@ var (
 // interface-name, routing-mark and tfo, as it always has under CMFA.
 // A refused protect never fails the dial: the socket waits for the next VPN.
 func init() {
+	dialer.MeshSocketHook = func(network, address string, conn syscall.RawConn) error {
+		if platform.ShouldBlockConnection() {
+			return errBlocked
+		}
+		return socketProtection.requireProtected(conn)
+	}
 	dialer.DefaultSocketHook = func(network, address string, conn syscall.RawConn) error {
 		if platform.ShouldBlockConnection() {
 			return errBlocked
@@ -221,6 +228,8 @@ func handleUpdateDns(value string) {
 			return
 		}
 		log.Infoln("[DNS] updateDns %s", value)
+		dialer.SetMeshDNS(addr)
+		peerdirectory.InjectNetworkChange()
 		dns.UpdateSystemDNS(addr)
 		dns.FlushCacheWithDefaultResolver()
 	})

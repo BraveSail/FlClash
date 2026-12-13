@@ -261,6 +261,10 @@ void main() {
       expect(await File(profilePath).exists(), isFalse);
       // Let the initial unauthenticated poll finish, then retry after approval.
       await sync.pollOnce();
+      verify(
+        () =>
+            core.storeHubProfile(hubProfile.id, revision: 0, source: 'revoked'),
+      ).called(greaterThanOrEqualTo(1));
       approved = true;
       expect(await sync.pollOnce(), isTrue);
       await wsConnected.future.timeout(const Duration(seconds: 15));
@@ -275,10 +279,10 @@ void main() {
       verify(
         () => core.storeHubProfile(
           hubProfile.id,
-          path: any(named: 'path'),
-          revision: any(named: 'revision'),
-          etag: any(named: 'etag'),
-          source: any(named: 'source'),
+          path: any(named: 'path', that: isNotNull),
+          revision: 100,
+          etag: currentEtag,
+          source: 'poll',
         ),
       ).called(1);
 

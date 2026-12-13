@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/metacubex/mihomo/common/yaml"
+	"github.com/metacubex/mihomo/component/dialer"
 	"github.com/metacubex/mihomo/component/hubprofile"
 	meshident "github.com/metacubex/mihomo/component/mesh"
 	"github.com/metacubex/mihomo/component/profile/cachefile"
@@ -27,7 +28,9 @@ var (
 	meshHubCancel context.CancelFunc
 	// meshHubKey identifies the channel that is running, so a configuration
 	// change that leaves the hub alone does not restart it.
-	meshHubKey string
+	meshHubKey       string
+	lastPushedConfig *config.Config
+	lastPushedHash   [32]byte
 )
 
 // startMeshHub keeps this device's configuration in step with the hub that owns
@@ -137,6 +140,29 @@ func applyPushedProfile(ctx context.Context, pulled []byte) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	hash, err := config.ProfileWithoutMesh(pulled)
+	if err != nil {
+		return err
+	}
+	if currentConfig != nil && lastPushedConfig == currentConfig && hash == lastPushedHash {
+		raw, e := config.UnmarshalRawConfig(pulled)
+		if e != nil {
+			return e
+		}
+		candidate, e := config.PrepareMesh(raw.Mesh, currentConfig.MeshSession.ReservedPorts())
+		if e != nil {
+			return e
+		}
+		if ctx.Err() != nil {
+			candidate.Close()
+			return ctx.Err()
+		}
+		if e = executor.ApplyMesh(candidate, nil); e != nil {
+			return e
+		}
+		currentConfig.MeshSession = candidate
+		return nil
+	}
 	parsed, err := executor.ParseWithBytes(pulled)
 	if err != nil {
 		return err
@@ -155,19 +181,17 @@ func applyPushedProfile(ctx context.Context, pulled []byte) error {
 		merged.NTP = currentConfig.NTP
 		merged.Profile = currentConfig.Profile
 		merged.Sniffer = currentConfig.Sniffer
-		nextMesh := merged.Listeners["mesh-in"]
-		merged.Listeners = make(map[string]C.InboundListener)
-		if nextMesh != nil {
-			merged.Listeners["mesh-in"] = nextMesh
-		}
-		for name, l := range currentConfig.Listeners {
-			if name != "mesh-in" {
-				merged.Listeners[name] = l
-			}
-		}
+		merged.Listeners = currentConfig.Listeners
+	}
+	if ctx.Err() != nil {
+		merged.MeshSession.Close()
+		return ctx.Err()
+	}
+	if err = hub.ApplyConfig(merged); err != nil {
+		return err
 	}
 	currentConfig = merged
-	hub.ApplyConfig(currentConfig)
+	lastPushedConfig, lastPushedHash = merged, hash
 	if merged.General != nil {
 		noteCoreEvent("pushed profile applied; host ports kept (mixed %d)", merged.General.MixedPort)
 	}
@@ -212,7 +236,9 @@ func registerDeviceKey(block hubprofile.Config) {
 		return
 	}
 	request.Header.Set("content-type", "application/json")
-	response, err := http.DefaultClient.Do(request)
+	client := &http.Client{Transport: &http.Transport{DialContext: dialer.ControlDial}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	defer client.CloseIdleConnections()
+	response, err := client.Do(request)
 	if err != nil {
 		log.Debugln("[Profile] could not register this device: %v", err)
 		return

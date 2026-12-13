@@ -21,6 +21,7 @@ import java.util.concurrent.ConcurrentHashMap
 private data class NetworkInfo(
     @Volatile var losingUntilMillis: Long = 0,
     @Volatile var dnsList: List<InetAddress> = emptyList(),
+    @Volatile var addresses: Set<InetAddress> = emptySet(),
 ) {
     val priorityPenalty: Int
         get() = if (losingUntilMillis > System.currentTimeMillis()) 10 else 0
@@ -38,6 +39,7 @@ object NetworkObserver {
         Handler(HandlerThread("NetworkObserve").apply { start() }.looper)
     }
     private var currentDnsList = listOf<String>()
+    private var currentAddresses = emptySet<InetAddress>()
     private var currentNetwork: Network? = null
     private var started = false
 
@@ -75,7 +77,10 @@ object NetworkObserver {
         }
 
         override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
-            networkInfos[network]?.dnsList = linkProperties.dnsServers
+            networkInfos[network]?.let { info ->
+                info.dnsList = linkProperties.dnsServers
+                info.addresses = linkProperties.linkAddresses.map { it.address }.toSet()
+            }
             scheduleUpdateDns()
         }
     }
@@ -125,7 +130,9 @@ object NetworkObserver {
             .orEmpty()
             .map { address -> address.asSocketAddressText(DNS_PORT) }
             .distinct()
-        if (dnsList != currentDnsList) {
+        val addresses = preferred?.value?.addresses.orEmpty()
+        if (dnsList != currentDnsList || addresses != currentAddresses) {
+            currentAddresses = addresses
             currentDnsList = dnsList
             Core.updateDNS(dnsList.joinToString(","))
         }

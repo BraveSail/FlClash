@@ -128,3 +128,29 @@ func TestSocketProtectorRacesActivation(t *testing.T) {
 		}
 	}
 }
+
+func TestMeshProtectRequiresLiveVPNAndSuccess(t *testing.T) {
+	p := newSocketProtector()
+	conn, c, _ := udpSocket(t)
+	if p.requireProtected(c) == nil {
+		t.Fatal("unprotected while starting")
+	}
+	log := &protectLog{refuse: true}
+	p.activate(log.protect)
+	if p.requireProtected(c) == nil {
+		t.Fatal("refused fd escaped")
+	}
+	log.refuse = false
+	if err := p.requireProtected(c); err != nil {
+		t.Fatal(err)
+	}
+	p.deactivate()
+	if p.requireProtected(c) == nil || len(p.pending) > 0 {
+		t.Fatal("queued after VPN stop")
+	}
+	p.activate(log.protect)
+	conn.Close()
+	if p.requireProtected(c) == nil {
+		t.Fatal("closed fd accepted")
+	}
+}

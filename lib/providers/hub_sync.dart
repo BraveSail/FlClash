@@ -36,7 +36,6 @@ class HubSync extends Notifier<bool> {
   int _revision = 0;
   int _received = 0;
   HttpClient? _pollClient;
-  bool _proxyFirst = false;
   Timer? _pollTimer;
   WebSocket? _activeSocket;
   DateTime? _lastPollAttempt;
@@ -69,7 +68,6 @@ class HubSync extends Notifier<bool> {
     _etag = null;
     _revision = 0;
     _received = 0;
-    _proxyFirst = false;
     final generation = ++_generation;
     state = true;
 
@@ -193,7 +191,17 @@ class HubSync extends Notifier<bool> {
       }
       if (response.statusCode != HttpStatus.ok) {
         await response.drain<void>().timeout(_hubFetchTimeout);
-        if (response.statusCode == HttpStatus.unauthorized) {
+        if ((response.statusCode == HttpStatus.unauthorized ||
+                response.statusCode == HttpStatus.forbidden) &&
+            _active(generation) &&
+            startedAt == _received &&
+            _findHubProfile()?.id == hub.id) {
+          await ref
+              .read(coreHandlerProvider)
+              .storeHubProfile(hub.id, revision: _revision, source: 'revoked');
+          if (!_active(generation) || startedAt != _received) return false;
+          _revision = 0;
+          _etag = null;
           await _registerPending(client, config, identity);
         }
         commonPrint.log(
@@ -228,11 +236,6 @@ class HubSync extends Notifier<bool> {
       );
     } catch (error) {
       if (generation != _generation) return false;
-      if (error is SocketException ||
-          error is TimeoutException ||
-          error is HttpException) {
-        _proxyFirst = !_proxyFirst;
-      }
       commonPrint.log(
         'hubSync poll error: ${compactError(error)}',
         logLevel: LogLevel.warning,
@@ -304,11 +307,6 @@ class HubSync extends Notifier<bool> {
         }
       } catch (error) {
         if (!_disposed && generation == _generation) {
-          if (error is SocketException ||
-              error is TimeoutException ||
-              error is HttpException) {
-            _proxyFirst = !_proxyFirst;
-          }
           commonPrint.log(
             'hubSync watch ended: ${compactError(error)}',
             logLevel: LogLevel.debug,
@@ -500,8 +498,7 @@ class HubSync extends Notifier<bool> {
     final client = HttpClient()
       ..connectionTimeout = _hubFetchTimeout
       ..badCertificateCallback = ((_, _, _) => false)
-      ..findProxy = (uri) =>
-          FlClashHttpOverrides.hubRoute(ref.read, uri, proxyFirst: _proxyFirst);
+      ..findProxy = (uri) => FlClashHttpOverrides.hubRoute(ref.read, uri);
     return client;
   }
 }

@@ -196,6 +196,10 @@ func applyConfig(params *SetupParams) error {
 	configMu.Lock()
 	defer configMu.Unlock()
 
+	lastFile, readErr := readOptionalFile(runningConfigPath())
+	if readErr != nil {
+		return readErr
+	}
 	cfg, err := loadSetupConfig(params)
 	if err != nil {
 		if rollbackErr := settleHubProfile(params.HubProfileID, false); rollbackErr != nil {
@@ -223,6 +227,9 @@ func applyConfig(params *SetupParams) error {
 		cfg = fallback
 	}
 
+	if applyErr := hub.ApplyConfig(cfg); applyErr != nil {
+		return &MethodError{Code: "config_retained", Message: errors.Join(applyErr, replaceHubFile(runningConfigPath(), lastFile, 0644), settleHubProfile(params.HubProfileID, false)).Error()}
+	}
 	if err == nil {
 		appliedHubProfileID.Store(params.HubProfileID)
 	} else {
@@ -230,7 +237,6 @@ func applyConfig(params *SetupParams) error {
 	}
 	applyOptions(params.Options)
 	currentConfig = cfg
-	hub.ApplyConfig(cfg)
 	currentRuleTable.observe()
 	patchSelectGroup(params.SelectedMap)
 	updateListeners(cfg)

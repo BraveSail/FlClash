@@ -2,15 +2,22 @@ package core
 
 import (
 	"bytes"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/metacubex/mihomo/component/mesh"
+	"github.com/metacubex/mihomo/component/meshclaims"
 	"github.com/metacubex/mihomo/component/profile/cachefile"
 	"github.com/metacubex/mihomo/config"
 	"github.com/metacubex/mihomo/hub/executor"
+
 	"go.yaml.in/yaml/v3"
 )
 
@@ -111,14 +118,7 @@ func TestHubDirectoryOnlyExpandsInMemory(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, name := range []string{"mesh", "sample"} {
-			if proxy := cfg.Proxies[name]; proxy != nil {
-				defer proxy.Close()
-			} else {
-				t.Errorf("missing internal outbound %s", name)
-			}
-		}
-		if !slices.Contains(ruleStrings(cfg), "Domain,sample.test,mesh") || cfg.Listeners["mesh-in"] == nil || cfg.General.MixedPort != 7890 {
+		if !cfg.MeshSession.HasName("sample.test") || cfg.Proxies["mesh"] != nil || cfg.Proxies["sample"] != nil || slices.Contains(ruleStrings(cfg), "Domain,sample.test,mesh") || cfg.Listeners["mesh-in"] != nil || cfg.General.MixedPort != 7890 {
 			t.Fatalf("lost runtime directory, listener or host overrides: %v", ruleStrings(cfg))
 		}
 	}
@@ -214,8 +214,101 @@ func TestScriptedMeshLivesOnlyInRuntime(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg, err := loadSetupConfig(&SetupParams{ScriptProfileID: 19, Base: &SetupBase{Path: path, Overlay: "rules: [\"MATCH,DIRECT\"]"}})
-	if err != nil || cfg.Listeners["mesh-in"] == nil {
+	if err != nil || !cfg.MeshSession.HasName("sample.test") || cfg.Listeners["mesh-in"] != nil {
 		t.Fatalf("missing scripted listener: %v", err)
 	}
 	readPublicProfile(t, runningConfigPath())
+}
+
+func TestHubRosterUpdatesWithoutProfileReload(t *testing.T) {
+	home := withSpillHome(t, responseSpillThreshold)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "{}") }))
+	defer server.Close()
+	local, err := mesh.LoadOrCreateKeys(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := mesh.LoadOrCreateKeys(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := int64(777)
+	oldID := appliedHubProfileID.Swap(0)
+	oldConfig := currentConfig
+	defer func() {
+		executor.ApplyMesh(nil, nil)
+		meshclaims.Publish(nil)
+		currentConfig = oldConfig
+		appliedHubProfileID.Store(oldID)
+		if db := cachefile.Cache().DB; db != nil && filepath.Dir(db.Path()) == home {
+			db.Close()
+		}
+	}()
+	now := time.Now().Add(time.Hour).Unix()
+	render := func(rev int64, name string, port int) (bool, error) {
+		yaml := fmt.Sprintf(`mode: global
+rules: ["MATCH,REJECT"]
+mesh:
+  directory-url: %s
+  directory-id: a
+  listener: {listen: "127.0.0.1"}
+  valid-until: %d
+  peer-auth: pair-v1
+  devices:
+    - {name: a, id: a, port: 23955, uuid: %s, encryption: %s}
+    - {name: b, id: b, domain: %s, port: %d, uuid: %s, encryption: %s, addr: "2001:db8::2"}
+`, server.URL, now, local.UUID, local.Encryption, name, port, other.UUID, other.Encryption)
+		return storeHubVersion(home, id, []byte(yaml), StoreHubParams{Revision: rev, Source: "poll", ETag: fmt.Sprint(rev)})
+	}
+	if changed, e := render(1, "original.test", 23231); e != nil || !changed {
+		t.Fatal(changed, e)
+	}
+	path, cache := hubProfilePaths(home, id)
+	public, err := os.ReadFile(path)
+	if err != nil || bytes.Contains(public, []byte("mesh:")) {
+		t.Fatal("public roster", err)
+	}
+	dir, err := loadHubDirectory(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, err := loadConfigWithDirectory(path, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	currentConfig = base
+	appliedHubProfileID.Store(id)
+	if e := executor.ApplyMesh(base.MeshSession, nil); e != nil {
+		t.Fatal(e)
+	}
+	first := base.MeshSession
+	if changed, e := render(2, "renamed.test", 24444); e != nil || changed {
+		t.Fatal("requested full reload", changed, e)
+	}
+	if currentConfig != base || currentConfig.MeshSession == first || !currentConfig.MeshSession.HasName("renamed.test") {
+		t.Fatal("not a mesh-only change")
+	}
+	if state, _, _ := meshclaims.Current().Lookup("original.test"); state != meshclaims.Guarded {
+		t.Fatal("forgot former name")
+	}
+	if got := meshclaims.Current().Members["b"]; got.Port != 24444 || !got.Addr.Is6() {
+		t.Fatal("stale endpoint")
+	}
+	view := meshclaims.Current()
+	if _, e := render(1, "original.test", 23231); e == nil {
+		t.Fatal("stale revision accepted")
+	}
+	if _, e := render(3, "bad.test", 70000); e == nil {
+		t.Fatal("bad port committed")
+	}
+	if meshclaims.Current() != view {
+		t.Fatal("lost current generation")
+	}
+	stored, _ := os.ReadFile(cache)
+	if !bytes.Contains(stored, []byte("renamed.test")) || bytes.Contains(stored, []byte("bad.test")) {
+		t.Fatal("bad disk generation")
+	}
+	if b, e := os.ReadFile(path); e != nil || !bytes.Equal(b, public) {
+		t.Fatal("public profile changed")
+	}
 }

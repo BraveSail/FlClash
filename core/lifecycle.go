@@ -48,6 +48,9 @@ func setRunning(running bool) {
 func handleStartListener() {
 	configMu.Lock()
 	defer configMu.Unlock()
+	if err := executor.SetMeshListening(true); err != nil {
+		logError("mesh listener: %v", err)
+	}
 	setRunning(true)
 	updateListeners(currentConfig)
 	resolver.ResetConnection()
@@ -59,6 +62,7 @@ func handleStartListener() {
 func handleStopListener() {
 	configMu.Lock()
 	defer configMu.Unlock()
+	_ = executor.SetMeshListening(false)
 	setRunning(false)
 	listener.StopListener()
 	resolver.ResetConnection()
@@ -74,8 +78,7 @@ func updateListeners(cfg *config.Config) {
 
 	listener.SetAllowLan(general.AllowLan)
 	inbound.SetSkipAuthPrefixes(general.SkipAuthPrefixes)
-	inbound.SetAllowedIPs(general.LanAllowedIPs)
-	inbound.SetDisAllowedIPs(general.LanDisAllowedIPs)
+	inbound.SetAccessLists(general.LanAllowedIPs, general.LanDisAllowedIPs)
 
 	listener.SetBindAddress(general.BindAddress)
 	listener.ReCreateHTTP(general.Port, tunnel.Tunnel)

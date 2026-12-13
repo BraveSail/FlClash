@@ -1,6 +1,7 @@
 package core
 
 import (
+	"errors"
 	"sync"
 	"syscall"
 )
@@ -93,4 +94,13 @@ func (p *socketProtector) deactivate() {
 	p.mu.Lock()
 	p.protect = nil
 	p.mu.Unlock()
+}
+
+func (p *socketProtector) requireProtected(c syscall.RawConn) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.protect == nil || protectSocket(c, p.protect) != socketProtected {
+		return errors.New("mesh: VPN Protect failed")
+	}
+	return nil
 }

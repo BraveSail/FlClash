@@ -43,18 +43,7 @@ class FlClashHttpOverrides extends HttpOverrides {
     return _proxyRoute(read);
   }
 
-  static String hubRoute(
-    ProviderReader read,
-    Uri uri, {
-    bool proxyFirst = false,
-  }) {
-    if (const {'localhost', '127.0.0.1', '::1'}.contains(uri.host)) {
-      return 'DIRECT';
-    }
-    final proxy = _proxyRoute(read);
-    if (proxy == 'DIRECT') return proxy;
-    return proxyFirst ? '$proxy; DIRECT' : 'DIRECT; $proxy';
-  }
+  static String hubRoute(ProviderReader read, Uri uri) => 'DIRECT';
 
   static String _proxyRoute(ProviderReader read) {
     final isStart = read(isStartProvider);
