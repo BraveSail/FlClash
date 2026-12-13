@@ -196,6 +196,7 @@ var methodHandlers = map[CoreMethod]methodHandler{
 	profileBaseMethod:        withFallible(handleGetProfileBase),
 	profileOutboundsMethod:   withFallible(handleGetProfileOutbounds),
 	profileBuildMethod:       withFallible(handleBuildProfile),
+	profileStoreHubMethod:    withFallible(handleStoreHubProfile),
 	profileClearEffectMethod: command(handleClearEffect),
 
 	proxyListMethod:       withoutArguments(handleGetProxies),

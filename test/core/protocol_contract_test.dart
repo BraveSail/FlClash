@@ -39,6 +39,7 @@ class _RecordingCoreHandler extends CoreHandlerInterface {
     calls[method] = arguments;
     final result = switch (method) {
       CoreMethod.coreInitialized => true,
+      CoreMethod.profileStoreHub => true,
       CoreMethod.trafficCurrent ||
       CoreMethod.trafficTotal => {'up': 12, 'down': 34},
       CoreMethod.proxyTestDelay => {
@@ -704,17 +705,34 @@ void main() {
 
     await handler.setupConfig(params);
     expect(sent(), isNot(contains('base')));
+    expect(sent(), isNot(contains('hub-profile-id')));
 
     await handler.setupConfig(
       params.copyWith(
+        hubProfileId: 9007199254740993,
         base: const SetupBase(path: '/profiles/1.yaml', overlay: 'mode: rule'),
       ),
     );
+    expect((sent()! as Map)['hub-profile-id'], 9007199254740993);
     expect((sent()! as Map)['base'], {
       'path': '/profiles/1.yaml',
       'overlay': 'mode: rule',
     });
   });
+
+  test(
+    'the Hub store takes a profile id and an optional staging path',
+    () async {
+      final handler = _RecordingCoreHandler();
+      expect(await handler.storeHubProfile(123), isTrue);
+      expect(handler.calls[CoreMethod.profileStoreHub], {'profile-id': 123});
+      expect(await handler.storeHubProfile(123, path: '/tmp/input'), isTrue);
+      expect(handler.calls[CoreMethod.profileStoreHub], {
+        'profile-id': 123,
+        'path': '/tmp/input',
+      });
+    },
+  );
 
   test('readConfig preserves structured core errors', () async {
     final handler = _FailingConfigCoreHandler();

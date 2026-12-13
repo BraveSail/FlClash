@@ -178,6 +178,14 @@ abstract class CoreHandlerInterface {
     );
   }
 
+  Future<bool> storeHubProfile(int profileId, {String? path}) {
+    return _query(
+      CoreMethod.profileStoreHub,
+      _cast<bool>,
+      arguments: {'profile-id': profileId, 'path': ?path},
+    );
+  }
+
   Future<ProxiesData> getProxies() {
     return _query(CoreMethod.proxyList, _model(ProxiesData.fromJson));
   }

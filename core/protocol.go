@@ -31,6 +31,7 @@ const (
 	profileBaseMethod        CoreMethod = "profile.base"
 	profileOutboundsMethod   CoreMethod = "profile.outbounds"
 	profileBuildMethod       CoreMethod = "profile.build"
+	profileStoreHubMethod    CoreMethod = "profile.storeHub"
 	profileClearEffectMethod CoreMethod = "profile.clearEffect"
 
 	proxyListMethod       CoreMethod = "proxy.list"
@@ -118,9 +119,10 @@ type DecryptConfigParams struct {
 }
 
 type SetupParams struct {
-	Base        *SetupBase        `json:"base,omitempty"`
-	SelectedMap map[string]string `json:"selected-map"`
-	Options     CoreOptions       `json:"options"`
+	Base         *SetupBase        `json:"base,omitempty"`
+	HubProfileID int64             `json:"hub-profile-id,omitempty"`
+	SelectedMap  map[string]string `json:"selected-map"`
+	Options      CoreOptions       `json:"options"`
 }
 
 type CoreOptions struct {
@@ -205,6 +207,11 @@ type TrafficParams struct {
 
 type ClearEffectParams struct {
 	ProfileID int64 `json:"profile-id"`
+}
+
+type StoreHubParams struct {
+	ProfileID int64  `json:"profile-id"`
+	Path      string `json:"path,omitempty"`
 }
 
 type GeoUpdateParams struct {

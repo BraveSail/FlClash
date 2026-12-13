@@ -13,6 +13,7 @@ part 'generated/profile.g.dart';
 /// Why the config at the path cannot be used, or null.
 typedef ValidateConfig =
     Future<String?> Function(String path, String ageSecretKey);
+typedef StoreHubProfile = Future<bool> Function(int profileId, {String? path});
 
 @freezed
 abstract class SubscriptionInfo with _$SubscriptionInfo {
@@ -157,6 +158,7 @@ extension ProfileExtension on Profile {
 
   Future<Profile?> checkAndUpdateAndCopy({
     required ValidateConfig validate,
+    required StoreHubProfile storeHub,
   }) async {
     if (type != ProfileType.url) {
       return null;
@@ -165,7 +167,7 @@ extension ProfileExtension on Profile {
     if (await mFile.exists()) {
       return null;
     }
-    return update(validate: validate);
+    return update(validate: validate, storeHub: storeHub);
   }
 
   Future<File> _getFile([bool autoCreate = true]) async {
@@ -182,19 +184,37 @@ extension ProfileExtension on Profile {
     return _getFile();
   }
 
-  Future<Profile> update({required ValidateConfig validate}) async {
+  Future<Profile> update({
+    required ValidateConfig validate,
+    required StoreHubProfile storeHub,
+  }) async {
     final response = await request.getFileResponseForUrl(url);
     final disposition = response.headers.value('content-disposition');
     final userinfo = response.headers.value('subscription-userinfo');
-    return copyWith(
+    final profile = copyWith(
       label: label.takeFirstValid([
         getFileNameForDisposition(disposition),
         defaultLabel,
       ]),
       subscriptionInfo: SubscriptionInfo.formHString(userinfo),
-    ).saveFile(
-      decompressUnlabeled(response.data ?? Uint8List(0)),
-      validate: validate,
+    );
+    final bytes = decompressUnlabeled(response.data ?? Uint8List(0));
+    if (isHubProfile(this)) {
+      await saveHubFile(bytes, validate: validate, storeHub: storeHub);
+      return profile.copyWith(lastUpdateDate: DateTime.now());
+    }
+    return profile.saveFile(bytes, validate: validate);
+  }
+
+  Future<bool> saveHubFile(
+    Uint8List bytes, {
+    required ValidateConfig validate,
+    required StoreHubProfile storeHub,
+  }) {
+    return _saveValidated(
+      bytes,
+      validate,
+      (file) => storeHub(id, path: file.path),
     );
   }
 
@@ -202,15 +222,28 @@ extension ProfileExtension on Profile {
     Uint8List bytes, {
     required ValidateConfig validate,
   }) async {
-    final path = await appPath.tempFilePath;
-    final tempFile = File(path);
-    await tempFile.safeWriteAsBytes(bytes);
-    if (await validate(path, ageSecretKey) case final issue?) {
-      throw MessageException(issue);
-    }
-    final mFile = await file;
-    await tempFile.copy(mFile.path);
-    await tempFile.safeDelete();
+    await _saveValidated(
+      bytes,
+      validate,
+      (temp) async => temp.copy((await file).path),
+    );
     return copyWith(lastUpdateDate: DateTime.now());
+  }
+
+  Future<T> _saveValidated<T>(
+    Uint8List bytes,
+    ValidateConfig validate,
+    Future<T> Function(File) save,
+  ) async {
+    final temp = File(await appPath.tempFilePath);
+    try {
+      await temp.safeWriteAsBytes(bytes);
+      if (await validate(temp.path, ageSecretKey) case final issue?) {
+        throw MessageException(issue);
+      }
+      return await save(temp);
+    } finally {
+      await temp.safeDelete();
+    }
   }
 }

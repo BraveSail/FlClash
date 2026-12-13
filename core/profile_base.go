@@ -17,9 +17,9 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// What makes a profile large (or core-owned like mesh) stays in the Core;
+// What makes a profile large stays in the Core;
 // the overlay the host sends back replaces every other section.
-var profileBaseSections = []string{"proxies", "proxy-groups", "sub-rules", "mesh"}
+var profileBaseSections = []string{"proxies", "proxy-groups", "sub-rules"}
 
 func handleGetProfileBase(params PathParams) (*ProfileBase, error) {
 	defer scheduleLoadMemoryRelease()
@@ -99,13 +99,20 @@ func isMatchRule(rule string) bool {
 }
 
 func loadConfigWithBase(base *SetupBase, configPath string) (*config.Config, error) {
-	document, err := mergeProfileBase(base)
+	return loadProfileBase(base, configPath, nil)
+}
+
+func loadProfileBase(base *SetupBase, configPath string, directory *config.RawMesh) (*config.Config, error) {
+	raw := config.DefaultRawConfig()
+	document, err := mergeProfile(base, raw)
 	if err != nil {
 		return nil, err
 	}
-	raw := config.DefaultRawConfig()
 	if err := document.Decode(raw); err != nil {
 		return nil, err
+	}
+	if directory != nil {
+		raw.Mesh = directory
 	}
 	if err := writeConfigDocument(configPath, document); err != nil {
 		return nil, err
@@ -118,6 +125,10 @@ func loadConfigWithBase(base *SetupBase, configPath string) (*config.Config, err
 }
 
 func mergeProfileBase(base *SetupBase) (*yaml.Node, error) {
+	return mergeProfile(base, nil)
+}
+
+func mergeProfile(base *SetupBase, raw *config.RawConfig) (*yaml.Node, error) {
 	buf, err := os.ReadFile(base.Path)
 	if err != nil {
 		return nil, err
@@ -141,6 +152,14 @@ func mergeProfileBase(base *SetupBase) (*yaml.Node, error) {
 	if err != nil {
 		return nil, err
 	}
+	removeMesh(root)
+	if raw != nil {
+		if node := mappingValue(profile, "mesh"); node != nil {
+			if err := node.Decode(&raw.Mesh); err != nil {
+				return nil, err
+			}
+		}
+	}
 	for _, key := range profileBaseSections {
 		if value := mappingValue(profile, key); value != nil {
 			setMappingValue(root, key, value)
@@ -157,6 +176,30 @@ func mergeProfileBase(base *SetupBase) (*yaml.Node, error) {
 		retagShortIDs(root)
 	}
 	return &yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{root}}, nil
+}
+
+func removeMesh(root *yaml.Node) {
+	root = resolveAlias(root)
+	if root.Kind == yaml.SequenceNode {
+		for _, source := range root.Content {
+			removeMesh(source)
+		}
+		return
+	}
+	if root.Kind != yaml.MappingNode {
+		return
+	}
+	kept := root.Content[:0]
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		key, value := root.Content[i], root.Content[i+1]
+		if key.ShortTag() == "!!merge" {
+			removeMesh(value)
+		} else if key.Value == "mesh" {
+			continue
+		}
+		kept = append(kept, key, value)
+	}
+	root.Content = kept
 }
 
 func documentMapping(document *yaml.Node) (*yaml.Node, error) {

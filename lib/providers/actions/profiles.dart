@@ -129,6 +129,17 @@ class ProfilesAction extends _$ProfilesAction {
       ref.read(profilesProvider.notifier).put(hubProfile);
     }
 
+    final path = await appPath.getProfilePath(hubProfile.id.toString());
+    if (await File(path).exists()) {
+      try {
+        await _core.storeHubProfile(hubProfile.id);
+      } catch (error) {
+        commonPrint.log(
+          'Hub cache migration failed: ${compactError(error)}',
+          logLevel: LogLevel.warning,
+        );
+      }
+    }
     if (currentId == null) {
       ref.read(currentProfileIdProvider.notifier).value = hubProfile.id;
       try {
@@ -222,9 +233,7 @@ class ProfilesAction extends _$ProfilesAction {
         : null;
     try {
       ref.read(profilesProvider.notifier).put(profile);
-      final updated = await profile.update(
-        validate: (path, key) => _core.validateProfile(path, key),
-      );
+      final updated = await _download(profile);
       // The download can take minutes; edits and deletes made meanwhile win.
       final latest = ref.read(profilesProvider).getProfile(profile.id);
       if (latest == null) {
@@ -244,7 +253,7 @@ class ProfilesAction extends _$ProfilesAction {
       if (profile.id == ref.read(currentProfileIdProvider)) {
         ref
             .read(setupActionProvider.notifier)
-            .applyProfileDebounce(silence: true);
+            .applyProfileDebounce(silence: true, force: isHub);
       } else {
         final label = ref
             .read(profilesProvider.notifier)
@@ -485,6 +494,7 @@ class ProfilesAction extends _$ProfilesAction {
   Future<Profile> _download(Profile profile) {
     return profile.update(
       validate: (path, key) => _core.validateProfile(path, key),
+      storeHub: (id, {path}) => _core.storeHubProfile(id, path: path),
     );
   }
 

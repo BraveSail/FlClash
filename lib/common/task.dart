@@ -159,7 +159,7 @@ Future<RealProfile> makeRealProfileTask(MakeRealProfileState data) async {
 }
 
 Future<RealProfile> _makeRealProfileTask(MakeRealProfileState data) async {
-  final rawConfig = Map.from(data.rawConfig);
+  final rawConfig = Map.from(data.rawConfig)..remove('mesh');
   final realPatchConfig = data.realPatchConfig;
   final profilesPath = data.profilesPath;
   final profileId = data.profileId;

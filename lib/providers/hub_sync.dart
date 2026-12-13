@@ -331,21 +331,13 @@ class HubSync extends Notifier<bool> {
     final hub = _findHubProfile();
     if (hub == null) return false;
 
-    final filePath = await appPath.getProfilePath(hub.id.toString());
-    final file = File(filePath);
-    if (await file.exists()) {
-      final existing = await file.readAsBytes();
-      if (_bytesEqual(existing, bytes)) {
-        return false;
-      }
-    }
-
     final core = ref.read(coreHandlerProvider);
-    final saved = await hub.saveFile(
+    final changed = await hub.saveHubFile(
       bytes,
       validate: (path, key) => core.validateProfile(path, key),
+      storeHub: core.storeHubProfile,
     );
-    if (_disposed) return false;
+    if (!changed || _disposed) return false;
 
     final latest = ref.read(profilesProvider).getProfile(hub.id);
     if (latest == null) return false;
@@ -358,14 +350,14 @@ class HubSync extends Notifier<bool> {
             label: hubProfileLabel,
             url: canonicalUrl,
             autoUpdate: true,
-            lastUpdateDate: saved.lastUpdateDate,
+            lastUpdateDate: DateTime.now(),
           ),
         );
 
     if (ref.read(currentProfileIdProvider) == latest.id) {
       ref
           .read(setupActionProvider.notifier)
-          .applyProfileDebounce(silence: true);
+          .applyProfileDebounce(silence: true, force: true);
     }
     return true;
   }
@@ -407,12 +399,4 @@ Future<Uint8List?> _readBoundedBytes(
     builder.add(chunk);
   }
   return builder.takeBytes();
-}
-
-bool _bytesEqual(List<int> a, List<int> b) {
-  if (a.length != b.length) return false;
-  for (var i = 0; i < a.length; i++) {
-    if (a[i] != b[i]) return false;
-  }
-  return true;
 }

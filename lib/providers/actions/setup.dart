@@ -835,6 +835,7 @@ class SetupAction extends _$SetupAction {
     final nextProfile = await globalState.safeRun(
       () => profile?.checkAndUpdateAndCopy(
         validate: (path, key) => _core.validateProfile(path, key),
+        storeHub: (id, {path}) => _core.storeHubProfile(id, path: path),
       ),
     );
     if (nextProfile != null) {
@@ -857,7 +858,12 @@ class SetupAction extends _$SetupAction {
       return getProfile(setupState: state, patchConfig: realPatchConfig);
     }, title: 'build profile');
     final profileFailed = realProfile == null;
-    final setupParams = _setupParams.copyWith(base: realProfile?.base);
+    final setupParams = _setupParams.copyWith(
+      base: realProfile?.base,
+      hubProfileId: !profileFailed && profile != null && isHubProfile(profile)
+          ? profile.id
+          : null,
+    );
     final inputs = switch (setupState) {
       final state? when !profileFailed => (
         state,

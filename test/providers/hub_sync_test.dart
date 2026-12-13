@@ -26,10 +26,12 @@ class _RealHttpOverrides extends HttpOverrides {}
 
 class _RecordingSetupAction extends SetupAction {
   int applyDebounceCount = 0;
+  bool forced = false;
 
   @override
   void applyProfileDebounce({bool silence = false, bool force = false}) {
     applyDebounceCount++;
+    forced = force;
   }
 }
 
@@ -47,6 +49,17 @@ void main() {
     await useAppPaths(home);
     core = _MockCoreHandlerInterface();
     when(() => core.validateConfig(any())).thenAnswer((_) async => null);
+    when(
+      () => core.storeHubProfile(any(), path: any(named: 'path')),
+    ).thenAnswer((invocation) async {
+      final id = invocation.positionalArguments.single as int;
+      final source = invocation.namedArguments[#path] as String?;
+      if (source == null) return false;
+      final target = File(await appPath.getProfilePath(id.toString()));
+      await target.parent.create(recursive: true);
+      await File(source).copy(target.path);
+      return true;
+    });
     when(() => core.clearEffect(any())).thenAnswer((_) async {});
     setupAction = _RecordingSetupAction();
     container = ProviderContainer(
@@ -68,6 +81,19 @@ void main() {
     if (home.existsSync()) {
       home.deleteSync(recursive: true);
     }
+  });
+
+  test('an existing Hub profile is migrated offline before setup', () async {
+    final hub = HubConfig.fromStrings(url: 'http://127.0.0.1:18999');
+    debugHubConfigOverride = hub;
+    final profile = Profile.normal(url: hub.profileUri('old').toString());
+    container.read(profilesProvider.notifier).put(profile);
+    await (await profile.file).writeAsString('mesh: {}\n');
+    when(() => core.storeHubProfile(profile.id)).thenAnswer((_) async => true);
+    await container
+        .read(profilesActionProvider.notifier)
+        .ensureHubProfile(homeDir: home.path);
+    verify(() => core.storeHubProfile(profile.id)).called(1);
   });
 
   test(
@@ -230,6 +256,10 @@ void main() {
       expect(await file.exists(), isTrue);
       expect(await file.readAsString(), currentYaml);
       expect(setupAction.applyDebounceCount, 1);
+      expect(setupAction.forced, isTrue);
+      verify(
+        () => core.storeHubProfile(hubProfile.id, path: any(named: 'path')),
+      ).called(1);
 
       // Conditional poll with same ETag returns 304 -> no reload.
       final changedOn304 = await sync.pollOnce();

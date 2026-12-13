@@ -11,12 +11,15 @@ const _profile = <String, dynamic>{
   'geodata-loader': 'standard',
 };
 
-Future<YamlMap> _configOf(PatchClashConfig patchConfig) async {
+Future<YamlMap> _configOf(
+  PatchClashConfig patchConfig, {
+  Map<String, dynamic> input = _profile,
+}) async {
   final result = await makeRealProfileTask(
     MakeRealProfileState(
       profilesPath: '/profiles',
       profileId: 1,
-      rawConfig: _profile,
+      rawConfig: input,
       realPatchConfig: patchConfig,
       overrides: const ProfileOverrides(),
       appendSystemDns: false,
@@ -30,6 +33,21 @@ Future<YamlMap> _configOf(PatchClashConfig patchConfig) async {
 }
 
 void main() {
+  test(
+    'script output cannot put a device roster back in runtime YAML',
+    () async {
+      final config = await _configOf(
+        const PatchClashConfig(),
+        input: {
+          'mesh': {'directory-token': 'private'},
+          'hosts': <String, dynamic>{'mesh': '127.0.0.1'},
+        },
+      );
+      expect(config.containsKey('mesh'), isFalse);
+      expect(config['hosts']['mesh'], '127.0.0.1');
+    },
+  );
+
   test('leaves the profile alone without picked keys', () async {
     final config = await _configOf(const PatchClashConfig());
 

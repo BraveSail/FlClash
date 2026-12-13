@@ -8,6 +8,7 @@ import (
 	mihomoHttp "github.com/metacubex/mihomo/component/http"
 	"github.com/metacubex/mihomo/component/proxydialer"
 	"github.com/metacubex/mihomo/component/updater"
+	"github.com/metacubex/mihomo/config"
 	C "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/dns"
 	"github.com/metacubex/mihomo/hub/executor"
@@ -16,6 +17,11 @@ import (
 )
 
 func init() {
+	executor.DefaultConfigFileHook = func(path string, raw *config.RawConfig) {
+		if path == runningConfigPath() && raw.Mesh == nil {
+			raw.Mesh = hubDirectoryForSetup(appliedHubProfileID.Load())
+		}
+	}
 	mihomoHttp.TLSConfigHook = relaxCertVerify
 	adapter.UrlTestHook = func(url string, name string, delay uint16, timedOut bool) {
 		sendMessage(DelayMessage, &Delay{Url: url, Name: name, Value: delayValue(delay, timedOut)})

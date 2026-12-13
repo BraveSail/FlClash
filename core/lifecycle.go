@@ -30,6 +30,7 @@ func handleInit(params *InitParams) error {
 	defer configMu.Unlock()
 	sdkVersion.Store(int32(params.Version))
 	constant.SetHomeDir(params.HomeDir)
+	constant.SetConfig(runningConfigPath())
 	initOwnership(params.HomeDir)
 	clearSpilledResponses()
 	isInit.Store(true)
@@ -96,6 +97,8 @@ func handleShutdown() {
 
 	configMu.Lock()
 	setRunning(false)
+	stopMeshHub()
+	appliedHubProfileID.Store(0)
 	listener.StopListener()
 	updater.StopGeoUpdater()
 	executor.Shutdown()

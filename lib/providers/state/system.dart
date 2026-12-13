@@ -205,6 +205,12 @@ SharedState sharedState(Ref ref) {
     startTip: currentAppLocalizations.startVpn,
     localNetworkTip: currentAppLocalizations.localNetworkDeniedTip,
     setupParams: SetupParams(
+      hubProfileId: ref.watch(
+        currentProfileProvider.select(
+          (profile) =>
+              profile != null && isHubProfile(profile) ? profile.id : null,
+        ),
+      ),
       selectedMap: selectedMap,
       options: ref.watch(coreOptionsProvider),
     ),

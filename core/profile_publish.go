@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -82,46 +83,38 @@ func writeHubProfileMarker(dir, id, hubURL string) {
 // Once the hub has a profile of its own here, a pull while the app shows another
 // profile is left unwritten: the hub's copy is the app's to switch away from,
 // and the core must not drag the selection back.
-func publishToAppProfile(pulled []byte) {
-	dir, profiles, ok := appDataDir()
+func publishToAppProfile(pulled []byte) bool {
+	dir, _, ok := appDataDir()
 	if !ok {
-		return
+		return false
 	}
 	id := currentProfileID(dir)
 	if id == "" {
-		return
+		return false
 	}
 	// A marker naming a different profile is the app having switched away: the
 	// hub's copy stays as it was until that profile is selected again.
-	if record := readHubProfileMarker(dir); record.ID != "" && record.ID != id {
+	record := readHubProfileMarker(dir)
+	if record.ID != "" && record.ID != id {
 		log.Debugln(
 			"[Profile] the app shows profile %s, not the hub's %s; leaving the hub's copy alone",
 			id, record.ID,
 		)
-		return
+		return false
 	}
-	path := filepath.Join(profiles, id+".yaml")
-	if existing, err := os.ReadFile(path); err == nil && string(existing) == string(pulled) {
+	profileID, err := strconv.ParseInt(id, 10, 64)
+	if err != nil || profileID <= 0 {
+		return false
+	}
+	changed, err := storeHubProfile(dir, profileID, pulled)
+	if err != nil {
+		log.Debugln("[Profile] cannot store the app's profile: %v", err)
+		return false
+	}
+	if changed || record.ID == "" {
 		writeHubProfileMarker(dir, id, "")
-		return
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		log.Debugln("[Profile] cannot reach the app's profile directory: %v", err)
-		return
-	}
-	// Written beside the target and renamed, so a reader never sees half a
-	// profile: the app may open this file while the core is replacing it.
-	temporary := path + ".pulling"
-	if err := os.WriteFile(temporary, pulled, 0o644); err != nil {
-		log.Debugln("[Profile] cannot stage the app's profile: %v", err)
-		return
-	}
-	if err := os.Rename(temporary, path); err != nil {
-		_ = os.Remove(temporary)
-		log.Debugln("[Profile] cannot replace the app's profile: %v", err)
-		return
-	}
-	log.Infoln("[Profile] the app's profile now carries what the hub publishes (%s)", filepath.Base(path))
+	return true
 }
 
 // appDataDir answers where the app keeps its preferences and its profile files.
@@ -168,7 +161,9 @@ func currentProfileID(dir string) string {
 
 func profileIDFromJSON(raw []byte) string {
 	var preferences map[string]any
-	if err := json.Unmarshal(raw, &preferences); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if err := decoder.Decode(&preferences); err != nil {
 		return ""
 	}
 	config, ok := preferences["flutter.config"]
@@ -177,7 +172,9 @@ func profileIDFromJSON(raw []byte) string {
 	}
 	if text, ok := config.(string); ok {
 		var parsed map[string]any
-		if err := json.Unmarshal([]byte(text), &parsed); err != nil {
+		decoder = json.NewDecoder(strings.NewReader(text))
+		decoder.UseNumber()
+		if err := decoder.Decode(&parsed); err != nil {
 			return ""
 		}
 		return numericID(parsed["currentProfileId"])
@@ -208,8 +205,10 @@ func androidConfigJSON(raw string) string {
 
 func numericID(value any) string {
 	switch typed := value.(type) {
-	case float64:
-		return strconv.FormatInt(int64(typed), 10)
+	case json.Number:
+		if id, err := typed.Int64(); err == nil && id > 0 {
+			return typed.String()
+		}
 	case string:
 		if typed != "" && strings.Trim(typed, "0123456789") == "" {
 			return typed

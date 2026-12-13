@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/metacubex/mihomo/adapter"
 	"github.com/metacubex/mihomo/adapter/inbound"
@@ -18,7 +19,6 @@ import (
 	"github.com/metacubex/mihomo/config"
 	"github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/hub"
-	"github.com/metacubex/mihomo/hub/executor"
 	"github.com/metacubex/mihomo/hub/route"
 	authStore "github.com/metacubex/mihomo/listener/auth"
 	LC "github.com/metacubex/mihomo/listener/config"
@@ -27,8 +27,9 @@ import (
 )
 
 var (
-	configMu      sync.Mutex
-	currentConfig *config.Config
+	configMu            sync.Mutex
+	currentConfig       *config.Config
+	appliedHubProfileID atomic.Int64
 
 	errConfigNotApplied = errors.New("config is not applied")
 	errNotInitialized   = errors.New("not initialized")
@@ -44,7 +45,11 @@ func handleSetupConfig(params *SetupParams) error {
 }
 
 func handleReadConfig(params PathParams) (*config.RawConfig, error) {
-	return readRawConfig(params.Path)
+	raw, err := readRawConfig(params.Path)
+	if err == nil {
+		raw.Mesh = nil
+	}
+	return raw, err
 }
 
 func readRawConfig(path string) (*config.RawConfig, error) {
@@ -105,11 +110,22 @@ func handleDecryptConfig(params DecryptConfigParams) (string, error) {
 var systemTimeWritable = runtime.GOOS != "android"
 
 func loadConfig(path string) (*config.Config, error) {
+	return loadConfigWithDirectory(path, nil)
+}
+
+func loadConfigWithDirectory(path string, directory *config.RawMesh) (*config.Config, error) {
 	buf, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	cfg, err := executor.ParseWithBytes(buf)
+	raw, err := config.UnmarshalRawConfig(buf)
+	if err != nil {
+		return nil, err
+	}
+	if directory != nil {
+		raw.Mesh = directory
+	}
+	cfg, err := config.ParseRawConfig(raw)
 	if err != nil {
 		return nil, err
 	}
@@ -128,12 +144,21 @@ func runningConfigPath() string {
 	return filepath.Join(constant.Path.HomeDir(), "config.yaml")
 }
 
+func hubDirectoryForSetup(id int64) *config.RawMesh {
+	directory, err := loadHubDirectory(id)
+	if err != nil {
+		log.Warnln("[Profile] cannot read the local directory: %v", err)
+	}
+	return directory
+}
+
 func loadSetupConfig(params *SetupParams) (*config.Config, error) {
 	path := runningConfigPath()
+	directory := hubDirectoryForSetup(params.HubProfileID)
 	if params.Base != nil {
-		return loadConfigWithBase(params.Base, path)
+		return loadProfileBase(params.Base, path, directory)
 	}
-	return loadConfig(path)
+	return loadConfigWithDirectory(path, directory)
 }
 
 func applyConfig(params *SetupParams) error {
@@ -160,6 +185,11 @@ func applyConfig(params *SetupParams) error {
 		cfg = fallback
 	}
 
+	if err == nil {
+		appliedHubProfileID.Store(params.HubProfileID)
+	} else {
+		appliedHubProfileID.Store(0)
+	}
 	currentConfig = cfg
 	hub.ApplyConfig(cfg)
 	currentRuleTable.observe()
@@ -170,9 +200,11 @@ func applyConfig(params *SetupParams) error {
 	bumpRouteEpoch()
 	reconcileGeoUpdater()
 	scheduleLoadMemoryRelease()
-	// A device that names a hub - in its configuration or in the build it
-	// runs - keeps taking its configuration from there.
-	startMeshHub()
+	if params.HubProfileID != 0 {
+		stopMeshHub()
+	} else {
+		startMeshHub()
+	}
 	if err != nil {
 		// The host tells this apart from a call that failed: the default config runs.
 		return &MethodError{Code: "config_rejected", Message: err.Error()}

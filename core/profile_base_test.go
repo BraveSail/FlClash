@@ -413,7 +413,7 @@ func TestEncodeConfigMappingKeepsEveryKeyAfterAnOpenEndedScalar(t *testing.T) {
 	}
 }
 
-func TestMergeProfileBasePreservesMeshSection(t *testing.T) {
+func TestProfileKeepsMeshOutOfScriptInputAndPreview(t *testing.T) {
 	profile := `
 mesh:
   directory-url: http://127.0.0.1:18080
@@ -430,24 +430,23 @@ rules:
 	if base.Config.Mesh != nil {
 		t.Fatalf("handleGetProfileBase kept Mesh in base.Config, want nil")
 	}
+	raw, err := handleReadConfig(PathParams{Path: path})
+	if err != nil || raw.Mesh != nil {
+		t.Fatalf("config.read exposed the directory or failed: %v", err)
+	}
 
 	document, err := mergeProfileBase(&SetupBase{
 		Path:    path,
-		Overlay: `{"mixed-port": 7890, "rules": []}`,
+		Overlay: `{"mixed-port": 7890, "rules": [], "mesh":{"directory-token":"other"}}`,
 	})
 	if err != nil {
 		t.Fatalf("mergeProfileBase = %v", err)
 	}
-	var decoded struct {
-		Mesh struct {
-			DirectoryURL   string `yaml:"directory-url"`
-			DirectoryToken string `yaml:"directory-token"`
-		} `yaml:"mesh"`
-	}
+	var decoded map[string]any
 	if err := document.Decode(&decoded); err != nil {
 		t.Fatalf("decode merged document = %v", err)
 	}
-	if decoded.Mesh.DirectoryURL != "http://127.0.0.1:18080" || decoded.Mesh.DirectoryToken != "test-token" {
-		t.Fatalf("merged mesh = %+v, want preserved from profile", decoded.Mesh)
+	if _, present := decoded["mesh"]; present || decoded["mixed-port"] != 7890 {
+		t.Fatal("preview exposed a directory or lost the overlay")
 	}
 }

@@ -6,9 +6,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/metacubex/mihomo/common/yaml"
@@ -72,59 +72,47 @@ func startMeshHub() {
 	// hub - the tunnel and DNS were just rebuilt, so a registration issued here
 	// can sit on a route that is not carrying yet, and the app times out on a
 	// core that finished its work.
-	go func() {
-		ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(context.Background())
+	meshHubMu.Lock()
+	meshHubCancel = cancel
+	meshHubMu.Unlock()
+	safeGo("hub sync", func() {
 		registerDeviceKey(*block)
 
-		client, err := hubprofile.New(*block, applyPushedProfile)
+		var pending atomic.Pointer[[]byte]
+		block.MemoryOnly = true
+		client, err := hubprofile.New(*block, func(body []byte) error {
+			if err := applyPushedProfile(ctx, body); err != nil {
+				return err
+			}
+			pending.Store(&body)
+			tryPublish(&pending)
+			return nil
+		})
 		if err != nil {
 			log.Warnln("[Profile] %s", err.Error())
 			cancel()
 			return
 		}
-		meshHubMu.Lock()
-		meshHubCancel = cancel
-		meshHubMu.Unlock()
 		log.Infoln("[Profile] this device takes its configuration from %s as %q", block.URL, block.ID)
 		client.Start(ctx)
-		publishLoop(ctx, *block)
-	}()
+		ticker := time.NewTicker(30 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				tryPublish(&pending)
+			}
+		}
+	})
 }
 
-// publishLoop keeps the app's own profile file equal to the configuration this
-// device runs.
-//
-// The pull only calls back when the hub's answer changes, and an unchanged
-// answer is a 304 with no callback at all - so a device that started before the
-// app wrote its profile would never bring the two together. Watching the file
-// the pull keeps is what makes the app's view follow the core's, whatever the
-// hub happens to answer.
-func publishLoop(ctx context.Context, block hubprofile.Config) {
-	id := strings.TrimSpace(block.ID)
-	if id == "" {
-		return
-	}
-	path := block.File
-	if strings.TrimSpace(path) == "" {
-		path = filepath.Join(C.Path.HomeDir(), "profile-"+id+".yaml")
-	}
-	publish := func() {
-		pulled, err := os.ReadFile(path)
-		if err != nil || len(pulled) == 0 {
-			return
-		}
-		publishToAppProfile(pulled)
-	}
-	publish()
-	ticker := time.NewTicker(30 * time.Second)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			publish()
-		}
+// The first pull can precede the app's profile selection. A 304 won't retry it.
+func tryPublish(pending *atomic.Pointer[[]byte]) {
+	if body := pending.Load(); body != nil && publishToAppProfile(*body) {
+		pending.CompareAndSwap(body, nil)
 	}
 }
 
@@ -140,12 +128,19 @@ func stopMeshHub() {
 
 // applyPushedProfile installs a whole configuration the hub pushed, through the
 // same executor the app's own updates use.
-func applyPushedProfile(pulled []byte) error {
+func applyPushedProfile(ctx context.Context, pulled []byte) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	configMu.Lock()
+	defer configMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	parsed, err := executor.ParseWithBytes(pulled)
 	if err != nil {
 		return err
 	}
-	configMu.Lock()
 	// A pushed profile is a profile: proxies, groups, providers, rules. Its
 	// ports, TUN, DNS and controller are the publishing device's, not this
 	// host's - applying them rebinds mixed 7890 to the hub's own numbering and a
@@ -173,12 +168,6 @@ func applyPushedProfile(pulled []byte) error {
 	patchSelectGroup(cachefile.Cache().SelectedMap())
 	updateListeners(currentConfig)
 	bumpRouteEpoch()
-	configMu.Unlock()
-	// The app reads a profile from its own file, not from the core: its proxy
-	// list, its groups and its rules all come from there. A core that keeps the
-	// pulled profile to itself leaves the app showing whatever it was installed
-	// with, which is how a device ends up "connected" with an empty proxy page.
-	publishToAppProfile(pulled)
 	return nil
 }
 
