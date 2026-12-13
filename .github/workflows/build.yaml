@@ -197,10 +197,14 @@ jobs:
                   google()
                   gradlePluginPortal()
               }
+              s.dependencyResolutionManagement.repositories.maven { url = central }
           }
-          allprojects {
-              buildscript.repositories.maven { url = central }
-              repositories.maven { url = central }
+          allprojects { project ->
+              [project.buildscript.repositories, project.repositories].each { repos ->
+                  repos.withType(org.gradle.api.artifacts.repositories.MavenArtifactRepository).all { repo ->
+                      if (repo.url?.host == 'repo.maven.apache.org') repo.setUrl(central)
+                  }
+              }
           }
           GRADLE
 
