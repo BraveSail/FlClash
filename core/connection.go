@@ -1,6 +1,7 @@
 package core
 
 import (
+	"github.com/metacubex/mihomo/component/peerdirectory"
 	"github.com/metacubex/mihomo/component/resolver"
 	"github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/dns"
@@ -59,6 +60,7 @@ func handleClearDnsCache() {
 // moves so the probes left on the old network, which hang or were just
 // closed, give up their slots and their answers.
 func handleNetworkChanged() {
+	peerdirectory.InjectNetworkChange()
 	handleClearDnsCache()
 	bumpRouteEpoch()
 }
@@ -67,7 +69,12 @@ func handleNetworkChanged() {
 // TCP gives up on it, and so do the DNS clients' pooled connections and the
 // socket or QUIC connection a WireGuard, Hysteria2 or TUIC outbound shares.
 func handleResetNetwork() {
-	handleCloseConnections()
+	statistic.DefaultManager.Range(func(t statistic.Tracker) bool {
+		if info := t.Info(); info != nil && info.Metadata != nil && info.Metadata.NetWork == constant.UDP {
+			_ = t.Close()
+		}
+		return true
+	})
 	resetOutbounds()
 	handleNetworkChanged()
 }

@@ -146,6 +146,15 @@ jobs:
             plugins/rust_api/rust
           cache-directories: .dart_tool/hooks_runner
 
+      - name: Ensure Windows can unpack Flutter
+        if: matrix.platform == 'windows' && runner.arch == 'X64'
+        shell: bash
+        run: |
+          if ! command -v unzip >/dev/null; then
+            choco install unzip --yes --no-progress
+          fi
+          command -v unzip
+
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
@@ -449,6 +458,15 @@ jobs:
       - name: Enable git long paths (Windows)
         if: startsWith(matrix.os, 'windows')
         run: git config --global core.longpaths true
+
+      - name: Ensure Windows can unpack Flutter
+        if: matrix.platform == 'windows' && runner.arch == 'X64'
+        shell: bash
+        run: |
+          if ! command -v unzip >/dev/null; then
+            choco install unzip --yes --no-progress
+          fi
+          command -v unzip
 
       # Stable publishes no Windows or Linux arm64 archive; master makes the action
       # clone the SDK at the pinned tag and let it fetch the host's own Dart SDK.

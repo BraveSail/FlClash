@@ -119,10 +119,11 @@ type DecryptConfigParams struct {
 }
 
 type SetupParams struct {
-	Base         *SetupBase        `json:"base,omitempty"`
-	HubProfileID int64             `json:"hub-profile-id,omitempty"`
-	SelectedMap  map[string]string `json:"selected-map"`
-	Options      CoreOptions       `json:"options"`
+	ScriptProfileID int64             `json:"script-profile-id,omitempty"`
+	Base            *SetupBase        `json:"base,omitempty"`
+	HubProfileID    int64             `json:"hub-profile-id,omitempty"`
+	SelectedMap     map[string]string `json:"selected-map"`
+	Options         CoreOptions       `json:"options"`
 }
 
 type CoreOptions struct {
@@ -210,6 +211,10 @@ type ClearEffectParams struct {
 }
 
 type StoreHubParams struct {
+	Revision  int64  `json:"revision,omitempty"`
+	ETag      string `json:"etag,omitempty"`
+	Check     bool   `json:"check,omitempty"`
+	Source    string `json:"source,omitempty"`
 	ProfileID int64  `json:"profile-id"`
 	Path      string `json:"path,omitempty"`
 }

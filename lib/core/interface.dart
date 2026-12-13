@@ -178,11 +178,25 @@ abstract class CoreHandlerInterface {
     );
   }
 
-  Future<bool> storeHubProfile(int profileId, {String? path}) {
+  Future<bool> storeHubProfile(
+    int profileId, {
+    String? path,
+    int? revision,
+    String? etag,
+    String? source,
+    bool? check,
+  }) {
     return _query(
       CoreMethod.profileStoreHub,
       _cast<bool>,
-      arguments: {'profile-id': profileId, 'path': ?path},
+      arguments: {
+        'profile-id': profileId,
+        'path': ?path,
+        'revision': ?revision,
+        'etag': ?etag,
+        'source': ?source,
+        'check': ?check,
+      },
     );
   }
 

@@ -233,6 +233,13 @@ class ProfilesAction extends _$ProfilesAction {
         : null;
     try {
       ref.read(profilesProvider.notifier).put(profile);
+      if (isHubProfile(profile)) {
+        final sync = ref.read(hubSyncProvider.notifier);
+        if (sync.owns(profile)) {
+          await sync.pollOnce();
+          return;
+        }
+      }
       final updated = await _download(profile);
       // The download can take minutes; edits and deletes made meanwhile win.
       final latest = ref.read(profilesProvider).getProfile(profile.id);

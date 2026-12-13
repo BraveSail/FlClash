@@ -1,10 +1,15 @@
 package core
 
 import (
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
+	"fmt"
+	meshident "github.com/metacubex/mihomo/component/mesh"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -155,6 +160,31 @@ func hubDirectoryForSetup(id int64) *config.RawMesh {
 func loadSetupConfig(params *SetupParams) (*config.Config, error) {
 	path := runningConfigPath()
 	directory := hubDirectoryForSetup(params.HubProfileID)
+	if params.ScriptProfileID > 0 {
+		if params.HubProfileID == 0 {
+			source, err := readRawConfig(filepath.Join(constant.Path.HomeDir(), "profiles", strconv.FormatInt(params.ScriptProfileID, 10)+".yaml"))
+			if err != nil {
+				return nil, err
+			}
+			directory = source.Mesh
+		}
+		if params.Base != nil {
+			raw, err := unmarshalRawConfig([]byte(params.Base.Overlay))
+			if err != nil {
+				return nil, err
+			}
+			raw.Mesh = directory
+			cfg, err := config.ParseRawConfig(raw)
+			if err != nil {
+				return nil, err
+			}
+			if err := replaceHubFile(path, []byte(params.Base.Overlay), 0644); err != nil {
+				return nil, err
+			}
+			scheduleReclaimOwnership()
+			return withPlatformLimits(cfg), nil
+		}
+	}
 	if params.Base != nil {
 		return loadProfileBase(params.Base, path, directory)
 	}
@@ -166,9 +196,17 @@ func applyConfig(params *SetupParams) error {
 	configMu.Lock()
 	defer configMu.Unlock()
 
-	applyOptions(params.Options)
 	cfg, err := loadSetupConfig(params)
 	if err != nil {
+		if rollbackErr := settleHubProfile(params.HubProfileID, false); rollbackErr != nil {
+			err = errors.Join(err, rollbackErr)
+		}
+		if currentConfig != nil {
+			if reg := meshident.Running(); reg != nil {
+				reg.NoteChannelError(err)
+			}
+			return &MethodError{Code: "config_retained", Message: err.Error()}
+		}
 		// The fallback is what keeps the listeners serving while the host
 		// reports the error, but it applies a config with no proxies in it.
 		// From the UI that is indistinguishable from a subscription that went
@@ -190,6 +228,7 @@ func applyConfig(params *SetupParams) error {
 	} else {
 		appliedHubProfileID.Store(0)
 	}
+	applyOptions(params.Options)
 	currentConfig = cfg
 	hub.ApplyConfig(cfg)
 	currentRuleTable.observe()
@@ -201,6 +240,27 @@ func applyConfig(params *SetupParams) error {
 	reconcileGeoUpdater()
 	scheduleLoadMemoryRelease()
 	if params.HubProfileID != 0 {
+		if err == nil {
+			if e := settleHubProfile(params.HubProfileID, true); e != nil {
+				log.Warnln("[Profile] commit pending: %v", e)
+			}
+			if reg := meshident.Running(); reg != nil {
+				_, cache := hubProfilePaths(constant.Path.HomeDir(), params.HubProfileID)
+				if data, e := os.ReadFile(cache); e == nil {
+					var snapshot hubDirectory
+					if json.Unmarshal(data, &snapshot) == nil {
+						if snapshot.Source == "" {
+							snapshot.Source = "app"
+						}
+						if snapshot.ETag == "" {
+							snapshot.ETag = fmt.Sprintf("%x", sha256.Sum256(data))
+						}
+						reg.NoteChannelRoute(snapshot.Source)
+						reg.NoteApply(snapshot.ETag)
+					}
+				}
+			}
+		}
 		stopMeshHub()
 	} else {
 		startMeshHub()
@@ -257,7 +317,7 @@ func updateConfig(params *UpdateParams) error {
 			routeChange = routeReset
 		}
 		general.IPv6 = *params.IPv6
-		resolver.DisableIPv6 = !general.IPv6
+		resolver.SetDisableIPv6(!general.IPv6)
 	}
 	if params.Tun != nil {
 		patchTun(&general.Tun, params.Tun)

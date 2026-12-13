@@ -25,13 +25,18 @@ class _MockCoreHandlerInterface extends Mock implements CoreHandlerInterface {}
 class _RealHttpOverrides extends HttpOverrides {}
 
 class _RecordingSetupAction extends SetupAction {
-  int applyDebounceCount = 0;
+  int applyCount = 0;
   bool forced = false;
 
   @override
-  void applyProfileDebounce({bool silence = false, bool force = false}) {
-    applyDebounceCount++;
+  Future<bool> applyProfile({
+    bool silence = false,
+    bool force = false,
+    Future<void> Function()? preloadInvoke,
+  }) async {
+    applyCount++;
     forced = force;
+    return true;
   }
 }
 
@@ -50,7 +55,13 @@ void main() {
     core = _MockCoreHandlerInterface();
     when(() => core.validateConfig(any())).thenAnswer((_) async => null);
     when(
-      () => core.storeHubProfile(any(), path: any(named: 'path')),
+      () => core.storeHubProfile(
+        any(),
+        path: any(named: 'path'),
+        revision: any(named: 'revision'),
+        etag: any(named: 'etag'),
+        source: any(named: 'source'),
+      ),
     ).thenAnswer((invocation) async {
       final id = invocation.positionalArguments.single as int;
       final source = invocation.namedArguments[#path] as String?;
@@ -60,6 +71,9 @@ void main() {
       await File(source).copy(target.path);
       return true;
     });
+    when(
+      () => core.storeHubProfile(any(), check: true),
+    ).thenAnswer((_) async => true);
     when(() => core.clearEffect(any())).thenAnswer((_) async {});
     setupAction = _RecordingSetupAction();
     container = ProviderContainer(
@@ -212,6 +226,7 @@ void main() {
           req.response
             ..statusCode = HttpStatus.ok
             ..headers.set(HttpHeaders.etagHeader, currentEtag)
+            ..headers.set('x-mesh-revision', '100')
             ..write(currentYaml);
           await req.response.close();
           return;
@@ -255,16 +270,22 @@ void main() {
       final file = File(await appPath.getProfilePath(hubProfile.id.toString()));
       expect(await file.exists(), isTrue);
       expect(await file.readAsString(), currentYaml);
-      expect(setupAction.applyDebounceCount, 1);
+      expect(setupAction.applyCount, 1);
       expect(setupAction.forced, isTrue);
       verify(
-        () => core.storeHubProfile(hubProfile.id, path: any(named: 'path')),
+        () => core.storeHubProfile(
+          hubProfile.id,
+          path: any(named: 'path'),
+          revision: any(named: 'revision'),
+          etag: any(named: 'etag'),
+          source: any(named: 'source'),
+        ),
       ).called(1);
 
       // Conditional poll with same ETag returns 304 -> no reload.
       final changedOn304 = await sync.pollOnce();
       expect(changedOn304, isFalse);
-      expect(setupAction.applyDebounceCount, 1);
+      expect(setupAction.applyCount, 1);
       expect(profileRequests, greaterThanOrEqualTo(2));
       expect(receivedIds, everyElement(deviceId));
       expect(
@@ -281,16 +302,32 @@ void main() {
       const v2Yaml =
           'proxies: []\nrules:\n  - DOMAIN,example.com,DIRECT\n  - MATCH,DIRECT\n';
       serverSocket!.add(
-        jsonEncode({'type': 'profile', 'yaml': v2Yaml, 'etag': '"etag-2"'}),
+        jsonEncode({
+          'type': 'profile',
+          'yaml': v2Yaml,
+          'etag': '"etag-2"',
+          'revision': 102,
+        }),
+      );
+      serverSocket!.add(
+        jsonEncode({
+          'type': 'profile',
+          'yaml': currentYaml,
+          'etag': '"stale"',
+          'revision': 101,
+        }),
       );
       await Future<void>.delayed(const Duration(milliseconds: 200));
 
       // Hub file updated passively, but user's selection was NOT hijacked or reloaded!
       expect(await file.readAsString(), v2Yaml);
       expect(container.read(currentProfileIdProvider), userProfileId);
-      expect(setupAction.applyDebounceCount, 1);
+      expect(setupAction.applyCount, 1);
 
+      expect(await sync.pollOnce(), isFalse);
+      expect(await file.readAsString(), v2Yaml);
       sync.stop();
+      expect(await sync.pollOnce(), isFalse);
     }, _RealHttpOverrides()),
   );
 }

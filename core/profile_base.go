@@ -114,11 +114,11 @@ func loadProfileBase(base *SetupBase, configPath string, directory *config.RawMe
 	if directory != nil {
 		raw.Mesh = directory
 	}
-	if err := writeConfigDocument(configPath, document); err != nil {
-		return nil, err
-	}
 	cfg, err := config.ParseRawConfig(raw)
 	if err != nil {
+		return nil, err
+	}
+	if err := writeConfigDocument(configPath, document); err != nil {
 		return nil, err
 	}
 	return withPlatformLimits(cfg), nil

@@ -66,6 +66,9 @@ class Request {
     if (read == null) {
       return 'DIRECT';
     }
+    if (isHubRequestUri(uri)) {
+      return FlClashHttpOverrides.hubRoute(read, uri);
+    }
     return FlClashHttpOverrides.findProxyForReader(read, uri);
   }
 

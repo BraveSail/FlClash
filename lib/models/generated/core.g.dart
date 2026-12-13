@@ -11,6 +11,7 @@ _SetupParams _$SetupParamsFromJson(Map<String, dynamic> json) => _SetupParams(
       ? null
       : SetupBase.fromJson(json['base'] as Map<String, dynamic>),
   hubProfileId: (json['hub-profile-id'] as num?)?.toInt(),
+  scriptProfileId: (json['script-profile-id'] as num?)?.toInt(),
   selectedMap: Map<String, String>.from(json['selected-map'] as Map),
   options: CoreOptions.fromJson(json['options'] as Map<String, dynamic>),
 );
@@ -19,6 +20,7 @@ Map<String, dynamic> _$SetupParamsToJson(_SetupParams instance) =>
     <String, dynamic>{
       'base': ?instance.base,
       'hub-profile-id': ?instance.hubProfileId,
+      'script-profile-id': ?instance.scriptProfileId,
       'selected-map': instance.selectedMap,
       'options': instance.options,
     };

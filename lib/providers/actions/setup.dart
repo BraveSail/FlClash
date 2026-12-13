@@ -858,8 +858,21 @@ class SetupAction extends _$SetupAction {
       return getProfile(setupState: state, patchConfig: realPatchConfig);
     }, title: 'build profile');
     final profileFailed = realProfile == null;
+    if (profileFailed && profile != null && isHubProfile(profile)) {
+      return _SetupTaskResult.failed;
+    }
+    final scriptId =
+        profile?.scriptId != null && !profileFailed && realProfile.base == null
+        ? profile?.id
+        : null;
     final setupParams = _setupParams.copyWith(
-      base: realProfile?.base,
+      scriptProfileId: scriptId,
+      base: scriptId != null
+          ? SetupBase(
+              path: await appPath.getProfilePath(scriptId.toString()),
+              overlay: realProfile!.yaml,
+            )
+          : realProfile?.base,
       hubProfileId: !profileFailed && profile != null && isHubProfile(profile)
           ? profile.id
           : null,

@@ -155,7 +155,16 @@ func applyPushedProfile(ctx context.Context, pulled []byte) error {
 		merged.NTP = currentConfig.NTP
 		merged.Profile = currentConfig.Profile
 		merged.Sniffer = currentConfig.Sniffer
-		merged.Listeners = currentConfig.Listeners
+		nextMesh := merged.Listeners["mesh-in"]
+		merged.Listeners = make(map[string]C.InboundListener)
+		if nextMesh != nil {
+			merged.Listeners["mesh-in"] = nextMesh
+		}
+		for name, l := range currentConfig.Listeners {
+			if name != "mesh-in" {
+				merged.Listeners[name] = l
+			}
+		}
 	}
 	currentConfig = merged
 	hub.ApplyConfig(currentConfig)

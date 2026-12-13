@@ -18,7 +18,46 @@ import (
 
 var hubStoreMu sync.Mutex
 
+type hubSnapshot struct {
+	Profile   []byte `json:"profile"`
+	Directory []byte `json:"directory"`
+}
+
+func settleHubProfile(id int64, accepted bool) error {
+	if id <= 0 {
+		return nil
+	}
+	hubStoreMu.Lock()
+	defer hubStoreMu.Unlock()
+	return settleHubLocked(constant.Path.HomeDir(), id, accepted)
+}
+
+func settleHubLocked(home string, id int64, accepted bool) error {
+	path, cache := hubProfilePaths(home, id)
+	marker := cache + ".pending"
+	previous, err := readOptionalFile(marker)
+	if err != nil || previous == nil {
+		return err
+	}
+	if !accepted {
+		var snap hubSnapshot
+		if err := json.Unmarshal(previous, &snap); err != nil {
+			return err
+		}
+		if err := replaceHubFile(cache, snap.Directory, 0600); err != nil {
+			return err
+		}
+		if err := replaceHubFile(path, snap.Profile, 0644); err != nil {
+			return err
+		}
+	}
+	return os.Remove(marker)
+}
+
 type hubDirectory struct {
+	Revision    int64             `json:"revision,omitempty"`
+	ETag        string            `json:"etag,omitempty"`
+	Source      string            `json:"source,omitempty"`
 	ProfileHash [sha256.Size]byte `json:"profileHash"`
 	Directory   *config.RawMesh   `json:"directory"`
 }
@@ -43,7 +82,16 @@ func handleStoreHubProfile(params StoreHubParams) (bool, error) {
 			return false, err
 		}
 	}
-	return storeHubProfile(constant.Path.HomeDir(), params.ProfileID, body)
+	configMu.Lock()
+	defer configMu.Unlock()
+	if params.Check {
+		block, err := loadHubDirectory(params.ProfileID)
+		if err != nil {
+			return false, err
+		}
+		return block != nil, nil
+	}
+	return storeHubVersion(constant.Path.HomeDir(), params.ProfileID, body, params)
 }
 
 func readOptionalFile(path string) ([]byte, error) {
@@ -56,9 +104,18 @@ func readOptionalFile(path string) ([]byte, error) {
 
 // A nil body migrates the installed copy. Only a new Hub response can revoke a roster.
 func storeHubProfile(home string, id int64, body []byte) (bool, error) {
+	return storeHubVersion(home, id, body, StoreHubParams{})
+}
+
+func storeHubVersion(home string, id int64, body []byte, params StoreHubParams) (bool, error) {
 	hubStoreMu.Lock()
 	defer hubStoreMu.Unlock()
 	path, cache := hubProfilePaths(home, id)
+	if body == nil {
+		if err := settleHubLocked(home, id, false); err != nil {
+			return false, err
+		}
+	}
 	previous, err := readOptionalFile(path)
 	if err != nil {
 		return false, err
@@ -92,7 +149,7 @@ func storeHubProfile(home string, id int64, body []byte) (bool, error) {
 			return false, err
 		}
 		if source.Mesh != nil {
-			state, err = json.Marshal(hubDirectory{ProfileHash: sha256.Sum256(body), Directory: source.Mesh})
+			state, err = json.Marshal(hubDirectory{Revision: params.Revision, ETag: params.ETag, Source: params.Source, ProfileHash: sha256.Sum256(body), Directory: source.Mesh})
 			if err != nil {
 				return false, err
 			}
@@ -111,9 +168,37 @@ func storeHubProfile(home string, id int64, body []byte) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	var prior hubDirectory
+	if !migrate && params.Revision > 0 && json.Unmarshal(oldState, &prior) == nil && prior.ProfileHash == sha256.Sum256(previous) {
+		if params.Revision < prior.Revision {
+			return false, errors.New("stale hub revision")
+		}
+		if params.Revision == prior.Revision && params.ETag != "" && prior.ETag == params.ETag && bytes.Equal(body, previous) {
+			return false, nil
+		}
+	}
 	newProfile, newState := !bytes.Equal(body, previous), !bytes.Equal(state, oldState)
 	if !newProfile && !newState {
 		return false, nil
+	}
+	if !migrate {
+		visible.Mesh = source.Mesh
+		if _, err := config.ParseRawConfig(visible); err != nil {
+			return false, fmt.Errorf("invalid hub candidate: %w", err)
+		}
+		if len(previous) > 0 && appliedHubProfileID.Load() == id {
+			if _, err := os.Stat(cache + ".pending"); errors.Is(err, os.ErrNotExist) {
+				snap, err := json.Marshal(hubSnapshot{previous, oldState})
+				if err != nil {
+					return false, err
+				}
+				if err := replaceHubFile(cache+".pending", snap, 0600); err != nil {
+					return false, err
+				}
+			} else if err != nil {
+				return false, err
+			}
+		}
 	}
 	if newState {
 		if err := replaceHubFile(cache, state, 0o600); err != nil {
@@ -134,7 +219,11 @@ func storeHubProfile(home string, id int64, body []byte) (bool, error) {
 
 func replaceHubFile(path string, data []byte, mode os.FileMode) error {
 	if data == nil {
-		return os.Remove(path)
+		err := os.Remove(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
 	}
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -146,7 +235,7 @@ func replaceHubFile(path string, data []byte, mode os.FileMode) error {
 	}
 	defer os.Remove(file.Name())
 	_, err = file.Write(data)
-	if err = errors.Join(err, file.Chmod(mode), file.Close()); err != nil {
+	if err = errors.Join(err, file.Sync(), file.Chmod(mode), file.Close()); err != nil {
 		return err
 	}
 	return os.Rename(file.Name(), path)
@@ -168,8 +257,11 @@ func loadHubDirectory(id int64) (*config.RawMesh, error) {
 		return nil, fmt.Errorf("invalid hub directory: %w", err)
 	}
 	body, err := readOptionalFile(path)
-	if err != nil || body == nil || state.ProfileHash != sha256.Sum256(body) {
+	if err != nil || body == nil {
 		return nil, err
+	}
+	if state.ProfileHash != sha256.Sum256(body) {
+		return nil, nil
 	}
 	return state.Directory, nil
 }

@@ -33,6 +33,10 @@ class HubSync extends Notifier<bool> {
   String? _deviceId;
   String? _etag;
   int _generation = 0;
+  int _revision = 0;
+  int _received = 0;
+  HttpClient? _pollClient;
+  bool _proxyFirst = false;
   Timer? _pollTimer;
   WebSocket? _activeSocket;
   DateTime? _lastPollAttempt;
@@ -63,6 +67,9 @@ class HubSync extends Notifier<bool> {
     _config = effectiveConfig;
     _deviceId = deviceId;
     _etag = null;
+    _revision = 0;
+    _received = 0;
+    _proxyFirst = false;
     final generation = ++_generation;
     state = true;
 
@@ -76,6 +83,11 @@ class HubSync extends Notifier<bool> {
   /// Stops all passive sync timers and closes any open watch socket.
   void stop() {
     _generation++;
+    _pollClient?.close(force: true);
+    _pollClient = null;
+    _pollInFlight = null;
+    _lastPollAttempt = null;
+    _deviceId = null;
     _pollTimer?.cancel();
     _pollTimer = null;
     final socket = _activeSocket;
@@ -107,6 +119,9 @@ class HubSync extends Notifier<bool> {
     final lastUpdate = hub.lastUpdateDate;
     final isFresh =
         exists &&
+        await File(
+          await appPath.getProviderDirPath(hub.id, 'hub.json'),
+        ).exists() &&
         lastUpdate != null &&
         DateTime.now().difference(lastUpdate) < _hubFreshnessWindow;
     if (!isFresh) {
@@ -119,7 +134,7 @@ class HubSync extends Notifier<bool> {
   Future<bool> pollOnce() {
     final existing = _pollInFlight;
     if (existing != null) return existing;
-    final task = _doPoll();
+    final task = _doPoll(_generation);
     _pollInFlight = task;
     return task.whenComplete(() {
       if (identical(_pollInFlight, task)) {
@@ -128,7 +143,10 @@ class HubSync extends Notifier<bool> {
     });
   }
 
-  Future<bool> _doPoll() async {
+  bool owns(Profile profile) =>
+      !_disposed && state && _findHubProfile()?.id == profile.id;
+
+  Future<bool> _doPoll(int generation) async {
     final deviceId = _deviceId;
     if (_disposed || !state || deviceId == null || !_config.isConfigured) {
       return false;
@@ -136,20 +154,41 @@ class HubSync extends Notifier<bool> {
     _lastPollAttempt = DateTime.now();
     final config = _config;
     final uri = config.profileUri(deviceId);
-    final client = _createDirectClient();
+    final client = _createClient();
+    _pollClient = client;
+    final startedAt = _received;
+    final deadline = Timer(_hubFetchTimeout, () => client.close(force: true));
     try {
       final identity = await loadOrCreateHubIdentity();
       if (identity.deviceId != deviceId) return false;
       final request = await client.getUrl(uri).timeout(_hubFetchTimeout);
       request.followRedirects = false;
       (await identity.signGet(uri)).forEach(request.headers.set);
+      final hub = _findHubProfile();
+      if (hub == null || !_active(generation)) return false;
+      if (_etag != null) {
+        var valid = false;
+        try {
+          valid = await ref
+              .read(coreHandlerProvider)
+              .storeHubProfile(hub.id, check: true)
+              .timeout(_hubFetchTimeout);
+        } on Exception {
+          valid = false;
+        }
+        if (!_active(generation)) return false;
+        if (!valid && _received == startedAt) {
+          _etag = null;
+          _revision = 0;
+        }
+      }
       final etag = _etag;
       if (etag != null && etag.isNotEmpty) {
         request.headers.set(HttpHeaders.ifNoneMatchHeader, etag);
       }
       final response = await request.close().timeout(_hubFetchTimeout);
       if (response.statusCode == HttpStatus.notModified) {
-        await response.drain<void>();
+        await response.drain<void>().timeout(_hubFetchTimeout);
         return false;
       }
       if (response.statusCode != HttpStatus.ok) {
@@ -163,25 +202,45 @@ class HubSync extends Notifier<bool> {
         );
         return false;
       }
-      final bytes = await _readBoundedBytes(response, _hubMaxProfileBytes);
+      final bytes = await _readBoundedBytes(
+        response,
+        _hubMaxProfileBytes,
+      ).timeout(_hubFetchTimeout);
+      deadline.cancel();
       if (bytes == null || bytes.isEmpty) {
         return false;
       }
       final responseEtag = response.headers
           .value(HttpHeaders.etagHeader)
           ?.trim();
-      final changed = await _enqueueCommit(bytes);
-      if (responseEtag != null && responseEtag.isNotEmpty) {
-        _etag = responseEtag;
+      final revision =
+          int.tryParse(response.headers.value('x-mesh-revision') ?? '') ?? 0;
+      if (generation != _generation ||
+          (revision == 0 && startedAt != _received)) {
+        return false;
       }
-      return changed;
+      return await _enqueueCommit(
+        bytes,
+        generation,
+        revision,
+        responseEtag,
+        'poll',
+      );
     } catch (error) {
+      if (generation != _generation) return false;
+      if (error is SocketException ||
+          error is TimeoutException ||
+          error is HttpException) {
+        _proxyFirst = !_proxyFirst;
+      }
       commonPrint.log(
         'hubSync poll error: ${compactError(error)}',
         logLevel: LogLevel.warning,
       );
       return false;
     } finally {
+      deadline.cancel();
+      if (identical(client, _pollClient)) _pollClient = null;
       client.close(force: true);
     }
   }
@@ -212,8 +271,11 @@ class HubSync extends Notifier<bool> {
       final deviceId = _deviceId;
       if (deviceId == null || !_config.isConfigured) return;
 
-      final uri = _config.watchUri(deviceId);
-      final client = _createDirectClient();
+      final base = _config.watchUri(deviceId);
+      final uri = base.replace(
+        queryParameters: {...base.queryParameters, 'etag': ?_etag},
+      );
+      final client = _createClient();
       final connectedAt = DateTime.now();
       var receivedValidMessage = false;
       WebSocket? socket;
@@ -236,12 +298,17 @@ class HubSync extends Notifier<bool> {
           if (_disposed || generation != _generation) {
             break;
           }
-          if (await _handleWatchMessage(message)) {
+          if (await _handleWatchMessage(message, generation)) {
             receivedValidMessage = true;
           }
         }
       } catch (error) {
         if (!_disposed && generation == _generation) {
+          if (error is SocketException ||
+              error is TimeoutException ||
+              error is HttpException) {
+            _proxyFirst = !_proxyFirst;
+          }
           commonPrint.log(
             'hubSync watch ended: ${compactError(error)}',
             logLevel: LogLevel.debug,
@@ -277,7 +344,7 @@ class HubSync extends Notifier<bool> {
     }
   }
 
-  Future<bool> _handleWatchMessage(Object? message) async {
+  Future<bool> _handleWatchMessage(Object? message, int generation) async {
     final String text;
     if (message is String) {
       text = message;
@@ -290,18 +357,20 @@ class HubSync extends Notifier<bool> {
     try {
       final decoded = jsonDecode(text);
       if (decoded is! Map) return false;
+      if (decoded['type'] == 'heartbeat') return true;
       if (decoded['type'] != 'profile') return false;
       final yaml = decoded['yaml'];
       if (yaml is! String || yaml.trim().isEmpty) return false;
       final etag = (decoded['etag'] as String?)?.trim();
-      if (etag != null && etag.isNotEmpty && etag == _etag) {
-        return true;
-      }
-      final bytes = Uint8List.fromList(utf8.encode(yaml));
-      await _enqueueCommit(bytes);
-      if (etag != null && etag.isNotEmpty) {
-        _etag = etag;
-      }
+      final bytes = utf8.encode(yaml);
+      if (bytes.length > _hubMaxProfileBytes) return false;
+      await _enqueueCommit(
+        bytes,
+        generation,
+        (decoded['revision'] as int?) ?? 0,
+        etag,
+        'watch',
+      );
       return true;
     } catch (error) {
       commonPrint.log(
@@ -312,11 +381,43 @@ class HubSync extends Notifier<bool> {
     }
   }
 
-  Future<bool> _enqueueCommit(Uint8List bytes) {
+  Future<bool> _enqueueCommit(
+    Uint8List bytes,
+    int generation,
+    int revision,
+    String? etag,
+    String source,
+  ) {
+    if (!_active(generation)) return Future.value(false);
+    _received++;
+    final id = _findHubProfile()?.id;
     final completer = Completer<bool>();
     _commitQueue = _commitQueue.then((_) async {
       try {
-        completer.complete(await _commitYamlBytes(bytes));
+        if (!_active(generation) ||
+            id == null ||
+            _findHubProfile()?.id != id ||
+            (_revision > 0 && revision <= _revision)) {
+          completer.complete(false);
+          return;
+        }
+        if (etag != null && etag.isNotEmpty && etag == _etag) {
+          _revision = revision;
+          completer.complete(false);
+          return;
+        }
+        final changed = await _commitYamlBytes(
+          bytes,
+          generation,
+          revision,
+          etag,
+          source,
+        );
+        if (_active(generation) && _findHubProfile()?.id == id) {
+          _revision = revision;
+          _etag = etag;
+        }
+        completer.complete(changed);
       } catch (error, stackTrace) {
         completer.completeError(error, stackTrace);
       }
@@ -324,8 +425,16 @@ class HubSync extends Notifier<bool> {
     return completer.future;
   }
 
-  Future<bool> _commitYamlBytes(Uint8List bytes) async {
-    if (_disposed) return false;
+  bool _active(int gen) => !_disposed && gen == _generation && state;
+
+  Future<bool> _commitYamlBytes(
+    Uint8List bytes,
+    int generation,
+    int revision,
+    String? etag,
+    String source,
+  ) async {
+    if (!_active(generation)) return false;
     final deviceId = _deviceId;
     if (deviceId == null) return false;
     final hub = _findHubProfile();
@@ -335,9 +444,18 @@ class HubSync extends Notifier<bool> {
     final changed = await hub.saveHubFile(
       bytes,
       validate: (path, key) => core.validateProfile(path, key),
-      storeHub: core.storeHubProfile,
+      storeHub: (id, {path}) async {
+        if (!_active(generation) || _findHubProfile()?.id != id) return false;
+        return core.storeHubProfile(
+          id,
+          path: path,
+          revision: revision,
+          etag: etag,
+          source: source,
+        );
+      },
     );
-    if (!changed || _disposed) return false;
+    if (!changed || !_active(generation)) return false;
 
     final latest = ref.read(profilesProvider).getProfile(hub.id);
     if (latest == null) return false;
@@ -355,9 +473,13 @@ class HubSync extends Notifier<bool> {
         );
 
     if (ref.read(currentProfileIdProvider) == latest.id) {
-      ref
+      final ok = await ref
           .read(setupActionProvider.notifier)
-          .applyProfileDebounce(silence: true, force: true);
+          .applyProfile(silence: true, force: true);
+      if (!ok && _active(generation)) {
+        await core.storeHubProfile(latest.id);
+        throw const FormatException('Hub configuration was not applied');
+      }
     }
     return true;
   }
@@ -374,11 +496,12 @@ class HubSync extends Notifier<bool> {
     return fallback;
   }
 
-  HttpClient _createDirectClient() {
+  HttpClient _createClient() {
     final client = HttpClient()
       ..connectionTimeout = _hubFetchTimeout
       ..badCertificateCallback = ((_, _, _) => false)
-      ..findProxy = (_) => 'DIRECT';
+      ..findProxy = (uri) =>
+          FlClashHttpOverrides.hubRoute(ref.read, uri, proxyFirst: _proxyFirst);
     return client;
   }
 }

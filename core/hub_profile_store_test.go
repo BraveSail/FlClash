@@ -153,7 +153,7 @@ func TestHubPublishKeepsLargeIDsAndCleansMergedYAML(t *testing.T) {
 	}
 	source := `<<: {mesh: {directory-token: local-test-only}, mode: rule}
 hosts: {mesh: "127.0.0.1"}
-proxies: [{name: a, type: vless, reality-opts: {short-id: 0123}}]
+proxies: [{name: a, type: socks5, server: 127.0.0.1, port: 1080, reality-opts: {short-id: 0123}}]
 `
 	if !publishToAppProfile([]byte(source)) {
 		t.Fatal("publish failed")
@@ -165,4 +165,57 @@ proxies: [{name: a, type: vless, reality-opts: {short-id: 0123}}]
 	if block, err := loadHubDirectory(id); err != nil || block == nil || block.DirectoryToken != "local-test-only" {
 		t.Fatalf("missing private data from merge key: %v", err)
 	}
+}
+
+func TestHubRejectedCandidatePreservesKnownGoodPair(t *testing.T) {
+	home := withSpillHome(t, responseSpillThreshold)
+	const id = 17
+	old := appliedHubProfileID.Swap(id)
+	defer appliedHubProfileID.Store(old)
+	path, _ := hubProfilePaths(home, id)
+	if _, err := storeHubProfile(home, id, []byte(hubTestProfile)); err != nil {
+		t.Fatal(err)
+	}
+	initial := readPublicProfile(t, path)
+	if _, err := storeHubProfile(home, id, []byte("rules: ['MATCH,nonexistent-group']")); err == nil {
+		t.Fatal("invalid rule committed")
+	}
+	if got := readPublicProfile(t, path); !bytes.Equal(initial, got) {
+		t.Fatal("invalid candidate replaced last good")
+	}
+	if _, err := storeHubProfile(home, id, []byte(strings.ReplaceAll(hubTestProfile, "sample.test", "other.test"))); err != nil {
+		t.Fatal(err)
+	}
+	if err := settleHubProfile(id, false); err != nil {
+		t.Fatal(err)
+	}
+	block, err := loadHubDirectory(id)
+	if err != nil || block.Devices[0].Domain != "sample.test" {
+		t.Fatalf("rollback failed: %v", err)
+	}
+	if err := os.WriteFile(runningConfigPath(), initial, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadSetupConfig(&SetupParams{HubProfileID: id, Base: &SetupBase{Path: path, Overlay: "rules: [\"MATCH,missing-target\"]"}}); err == nil {
+		t.Fatal("invalid overlay accepted")
+	}
+	if got := readPublicProfile(t, runningConfigPath()); !bytes.Equal(initial, got) {
+		t.Fatal("overwrote last runtime file")
+	}
+}
+
+func TestScriptedMeshLivesOnlyInRuntime(t *testing.T) {
+	home := withSpillHome(t, responseSpillThreshold)
+	path, _ := hubProfilePaths(home, 19)
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(hubTestProfile), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := loadSetupConfig(&SetupParams{ScriptProfileID: 19, Base: &SetupBase{Path: path, Overlay: "rules: [\"MATCH,DIRECT\"]"}})
+	if err != nil || cfg.Listeners["mesh-in"] == nil {
+		t.Fatalf("missing scripted listener: %v", err)
+	}
+	readPublicProfile(t, runningConfigPath())
 }
