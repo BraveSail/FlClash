@@ -1,8 +1,21 @@
 name: build
-run-name: Fleet 66b347d6 all platforms
+run-name: Fleet 66b347d6 ${{ inputs.target }}
 
 on:
   workflow_dispatch:
+    inputs:
+      target:
+        type: choice
+        default: all
+        options:
+          - all
+          - android
+          - windows-amd64
+          - linux-amd64
+          - macos-amd64
+          - macos-arm64
+          - windows-arm64
+          - linux-arm64
 
 permissions:
   contents: read
@@ -16,36 +29,67 @@ env:
   BRANCH_CACHE: 'true'
 
 jobs:
+  targets:
+    if: github.repository == 'BraveSail/FlClash' && github.ref == 'refs/heads/ci/fleet-66b347d6'
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.choose.outputs.matrix }}
+    steps:
+      - id: choose
+        env:
+          TARGET: ${{ inputs.target }}
+          PLATFORMS: |
+            [
+              {
+                "platform": "android",
+                "os": "ubuntu-latest"
+              },
+              {
+                "platform": "windows",
+                "os": "Windows-2022",
+                "arch": "amd64"
+              },
+              {
+                "platform": "linux",
+                "os": "ubuntu-22.04",
+                "arch": "amd64"
+              },
+              {
+                "platform": "macos",
+                "os": "macos-15-intel",
+                "arch": "amd64"
+              },
+              {
+                "platform": "macos",
+                "os": "macos-latest",
+                "arch": "arm64"
+              },
+              {
+                "platform": "windows",
+                "os": "windows-11-arm",
+                "arch": "arm64",
+                "flutter-channel": "master"
+              },
+              {
+                "platform": "linux",
+                "os": "ubuntu-24.04-arm",
+                "arch": "arm64",
+                "flutter-channel": "master"
+              }
+            ]
+        run: |
+          set -euo pipefail
+          selected=$(jq -ce '[.[] | select(env.TARGET == "all" or ([.platform,.arch] | map(select(. != null)) | join("-")) == env.TARGET)] | select(length > 0)' <<< "$PLATFORMS")
+          echo "matrix=$selected" >> "$GITHUB_OUTPUT"
+
   build:
-    if: &fleet github.repository == 'BraveSail/FlClash' && github.ref == 'refs/heads/ci/fleet-66b347d6'
+    needs: targets
     name: ${{ matrix.platform }} ${{ matrix.arch || 'all ABIs' }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - platform: android
-            os: ubuntu-latest
-          - platform: windows
-            os: Windows-2022
-            arch: amd64
-          - platform: linux
-            os: ubuntu-22.04
-            arch: amd64
-          - platform: macos
-            os: macos-15-intel
-            arch: amd64
-          - platform: macos
-            os: macos-latest
-            arch: arm64
-          - platform: windows
-            os: windows-11-arm
-            arch: arm64
-            flutter-channel: master
-          - platform: linux
-            os: ubuntu-24.04-arm
-            arch: arm64
-            flutter-channel: master
+        include: ${{ fromJSON(needs.targets.outputs.matrix) }}
 
     steps:
       - name: Setup rust
@@ -107,6 +151,15 @@ jobs:
 
       # Stable publishes no Windows or Linux arm64 archive; master makes the action
       # clone the SDK at the pinned tag and let it fetch the host's own Dart SDK.
+      - name: Ensure Flutter can extract Windows archives
+        if: matrix.platform == 'windows' && matrix.arch == 'amd64'
+        shell: bash
+        run: |
+          if ! command -v unzip >/dev/null; then
+            choco install unzip --yes --no-progress
+          fi
+          command -v unzip
+
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
@@ -176,7 +229,7 @@ jobs:
           overwrite: true
 
   ont:
-    if: *fleet
+    if: github.repository == 'BraveSail/FlClash' && github.ref == 'refs/heads/ci/fleet-66b347d6' && inputs.target == 'all'
     name: ONT core linux armv5
     runs-on: ubuntu-latest
     steps:
