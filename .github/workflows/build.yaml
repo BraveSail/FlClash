@@ -184,6 +184,26 @@ jobs:
           add-to-path: true
           link-to-sdk: true
 
+      - name: Prefer the Google-hosted Maven Central mirror for Android
+        if: matrix.platform == 'android'
+        shell: bash
+        run: |
+          mkdir -p "$HOME/.gradle/init.d"
+          cat > "$HOME/.gradle/init.d/fleet-central.gradle" <<'GRADLE'
+          def central = 'https://maven-central.storage-download.googleapis.com/maven2/'
+          beforeSettings { s ->
+              s.pluginManagement.repositories {
+                  maven { url = central }
+                  google()
+                  gradlePluginPortal()
+              }
+          }
+          allprojects {
+              buildscript.repositories.maven { url = central }
+              repositories.maven { url = central }
+          }
+          GRADLE
+
       - name: Get Flutter Dependency
         run: |
           flutter --version
@@ -227,6 +247,17 @@ jobs:
           if-no-files-found: error
           retention-days: 1
           overwrite: true
+
+      - name: Run Android JVM tests
+        if: matrix.platform == 'android'
+        working-directory: android
+        env:
+          ANDROID_NDK_HOME: ${{ steps.build-ndk.outputs.ndk-path }}
+        run: |
+          chmod +x gradlew
+          ./gradlew :common:testDebugUnitTest :service:testDebugUnitTest :app:testDebugUnitTest \
+            -Ptarget-platform=android-arm64 \
+            -x :app:compileFlutterBuildDebug -x :app:copyFlutterAssetsDebug
 
   ont:
     if: github.repository == 'BraveSail/FlClash' && github.ref == 'refs/heads/ci/fleet-95f9d90f' && inputs.target == 'all'
