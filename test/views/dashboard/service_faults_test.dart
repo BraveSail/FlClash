@@ -81,13 +81,13 @@ void main() {
         FaultService.tproxy: 'TProxy port',
         FaultService.tun: 'TUN',
         FaultService.dns: 'DNS server',
-        FaultService.mesh: 'Tailscale',
+        FaultService.mesh: 'Mesh network',
         FaultService.listener: 'Inbound',
         FaultService.unknown: 'Other',
       },
     );
     expect(label(FaultService.dns, '0.0.0.0:53'), 'DNS server 0.0.0.0:53');
-    expect(label(FaultService.parse('mesh')), 'Tailscale');
+    expect(label(FaultService.parse('mesh')), 'Mesh network');
   });
 
   test("names a profile's inbound the core could not start", () {
@@ -112,16 +112,15 @@ void main() {
     );
   });
 
-  test('Tailscale is the one network a mesh fault can mean', () {
+  test('a mesh fault is no longer specific to a single provider', () {
     final schema = json.decode(
       File('concord/schema/api.json').readAsStringSync(),
     );
 
-    expect(
-      schema[r'$defs']['MeshNetwork']['enum'],
-      ['tailscale'],
-      reason: 'a fault names no network, so a second one needs its name there',
-    );
+    expect(schema[r'$defs']['MeshNetwork']['enum'], [
+      'tailscale',
+      'directory',
+    ], reason: 'the dashboard uses a network-neutral label');
   });
 
   testWidgets('a service that did not start is worn by the one status '

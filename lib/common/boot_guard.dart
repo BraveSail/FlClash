@@ -37,6 +37,17 @@ class BootGuard {
     }
     final record = await _readRecord();
     final exitInfo = await _readExitInfo();
+    if (record != null &&
+        record.stage == BootStage.running &&
+        exitInfo != null &&
+        exitInfo.timestamp > record.handledExitAt &&
+        exitInfo.timestamp >= record.startedAt) {
+      commonPrint.log(
+        'Previous Android process exit ${exitInfo.reason.name} at ${exitInfo.timestamp}, '
+        '${(exitInfo.timestamp - record.startedAt) ~/ 1000}s after startup',
+        logLevel: LogLevel.warning,
+      );
+    }
     final decision = resolveBootDecision(record: record, exitInfo: exitInfo);
     if (decision.isDegraded) {
       commonPrint.log(

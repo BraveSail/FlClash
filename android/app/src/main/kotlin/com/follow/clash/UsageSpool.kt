@@ -10,6 +10,8 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 // The Core's SLOT_SECONDS.
 internal const val USAGE_SLOT_MILLIS = 15 * 60_000L
@@ -175,7 +177,11 @@ internal class UsageSpool(
         check(dir.isDirectory || dir.mkdirs()) { "Unable to create $dir" }
         val temporary = File(dir, TEMPORARY)
         temporary.writeText(batch)
-        check(temporary.renameTo(file)) { "Unable to keep ${file.name}" }
+        if (File.separatorChar == '\\' && file.isFile) {
+            Files.move(temporary.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        } else {
+            check(temporary.renameTo(file)) { "Unable to keep ${file.name}" }
+        }
     }
 
     private fun batchFile(name: String): File {

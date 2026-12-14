@@ -8,6 +8,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 import 'package:shared_preferences_platform_interface/types.dart';
 
+import '../helpers/temp_home.dart';
+
 void main() {
   late Directory dir;
   late String path;
@@ -17,7 +19,7 @@ void main() {
     path = join(dir.path, 'shared_preferences.json');
   });
 
-  tearDown(() => dir.delete(recursive: true));
+  tearDown(() => removeTestHome(dir));
 
   AtomicFilePreferencesStore openStore() {
     return AtomicFilePreferencesStore(Future.value(path));

@@ -18,6 +18,18 @@ void main() {
   });
 
   group('safeDeletePath', () {
+    test('concurrent profile cleanup can remove the same cache', () async {
+      final file = File(join(root.path, 'cache'))..writeAsStringSync('v1');
+      final deletes = [
+        for (var i = 0; i < 12; i++) File(file.path).safeDelete(),
+      ];
+      await Future.wait(deletes);
+      expect(await file.exists(), isFalse);
+      await file.writeAsString('v2');
+      await file.safeDelete();
+      expect(await file.exists(), isFalse);
+    });
+
     test('removes a file', () async {
       final path = join(root.path, 'config.yaml');
       File(path).writeAsStringSync('mixed-port: 7890');

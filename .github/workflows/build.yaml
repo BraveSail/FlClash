@@ -21,9 +21,6 @@ env:
   # See CI Caches in .agents/commands.md.
   BRANCH_CACHE: ${{ !startsWith(github.ref, 'refs/tags/') }}
   FLUTTER_VERSION: '3.50.2'
-  GO_VERSION: '1.27.3'
-  LLVM_MINGW_VERSION: '20261104'
-  LLVM_MINGW_SHA256: 7d7f8387a8706639b0b47a629d6e23f8b3ef9acce67e9832b8cd4c5bb2816eab
   NDK_VERSION: r28c
   # Pinned by hash, so a new bundle from https://curl.se/docs/caextract.html is a reviewed bump.
   CA_BUNDLE: cacert-2026-09-25.pem
@@ -186,14 +183,6 @@ jobs:
           echo 'C:\Program Files\NASM' >> "$GITHUB_PATH"
           echo 'LIBCLANG_PATH=C:\Program Files\LLVM\bin' >> "$GITHUB_ENV"
 
-      - &setup-go
-        name: Setup Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: ${{ env.GO_VERSION }}
-          cache: ${{ env.BRANCH_CACHE }}
-          cache-dependency-path: concord/crates/tsnet/go/go.sum
-
       - name: Install dependencies
         run: flutter pub get
 
@@ -236,8 +225,6 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-
-      - *setup-go
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
@@ -330,11 +317,11 @@ jobs:
 
       - name: Clippy
         working-directory: concord
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --exclude concord-tsnet --all-targets -- -D warnings
 
       - name: Run tests
         working-directory: concord
-        run: cargo test --workspace
+        run: cargo test --workspace --exclude concord-tsnet
 
       - name: Check crate layers
         working-directory: concord
@@ -353,6 +340,12 @@ jobs:
       - name: Check dependencies
         working-directory: concord
         run: cargo deny check
+
+      - name: Check managed core dependencies
+        working-directory: concord
+        run: |
+          cargo tree --locked -e normal,build -p concord-desktop -p concord-android > "$RUNNER_TEMP/concord-production.txt"
+          if grep -q 'concord-tsnet' "$RUNNER_TEMP/concord-production.txt"; then exit 1; fi
 
       - name: Build release core
         working-directory: concord
@@ -385,7 +378,9 @@ jobs:
   version:
     name: Version
     # Releases publish where the release links point: the public repository.
-    if: &release github.repository == 'concord-net/FlClash' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: &release >-
+      (github.repository == 'concord-net/FlClash' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+      (github.repository == 'BraveSail/FlClash' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/codex/mesh-concord')
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.tag.outputs.version }}
@@ -402,6 +397,12 @@ jobs:
         env:
           TAG: ${{ github.ref_name }}
         run: |
+          if [[ "$GITHUB_REPOSITORY" == BraveSail/FlClash ]]; then
+            name="$(sed -n 's/^version: \([^+]*\)+.*/\1/p' pubspec.yaml)"
+            build="$(date -u +%Y%m%d%H)"
+            echo "version=$name+$build" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if [[ ! "$TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)(-pre\.[0-9]+(\+[0-9]+)?)?$ ]]; then
             echo "::error::$TAG is neither vX.Y.Z nor vX.Y.Z-pre.N[+M]"
             exit 1
@@ -420,6 +421,7 @@ jobs:
     needs: version
     runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
         include:
           - platform: android
@@ -477,6 +479,7 @@ jobs:
           SIGNING_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           SIGNING_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
+          test -n "$KEYSTORE_BASE64" && test -n "$SIGNING_KEY_ALIAS" && test -n "$SIGNING_STORE_PASSWORD" && test -n "$SIGNING_KEY_PASSWORD" || exit 1
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > android/app/keystore.jks
           chmod 600 android/app/keystore.jks
           {
@@ -520,21 +523,6 @@ jobs:
           add-to-path: true
           link-to-sdk: true
 
-      - *setup-go
-
-      # GITHUB_PATH puts each line ahead of the last: bindgen must keep finding LLVM's, not llvm-mingw's.
-      - name: Setup llvm-mingw
-        if: startsWith(matrix.os, 'windows-11-arm')
-        shell: pwsh
-        run: |
-          $name = "llvm-mingw-$env:LLVM_MINGW_VERSION-ucrt-aarch64"
-          $zip = "$env:RUNNER_TEMP\$name.zip"
-          Invoke-WebRequest -Uri "https://github.com/mstorsjo/llvm-mingw/releases/download/$env:LLVM_MINGW_VERSION/$name.zip" -OutFile $zip
-          if ((Get-FileHash -Algorithm SHA256 $zip).Hash -ne $env:LLVM_MINGW_SHA256) { throw "$name.zip does not match LLVM_MINGW_SHA256" }
-          tar -xf $zip -C $env:RUNNER_TEMP
-          Add-Content $env:GITHUB_PATH "$env:RUNNER_TEMP\$name\bin"
-          Add-Content $env:GITHUB_PATH 'C:\Program Files\LLVM\bin'
-
       - name: Get Flutter Dependency
         run: |
           flutter --version
@@ -550,17 +538,25 @@ jobs:
       - name: Setup
         env:
           ANDROID_NDK_HOME: ${{ steps.build-ndk.outputs.ndk-path }}
-        # `dart run` first runs every build hook for this runner, Linux GTK and the Go core included; the packager builds them for the target itself.
-        run: dart tool/package.dart ${{ matrix.platform }} ${{ matrix.platform == 'macos' && format('--arch {0}', matrix.arch) || '' }} ${{ env.IS_STABLE == 'true' && '--env stable' || '' }} -v
+          HUB_URL: ${{ github.repository == 'BraveSail/FlClash' && vars.HUB_URL || '' }}
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REPOSITORY" == BraveSail/FlClash ]]; then
+            test -n "$HUB_URL" || exit 1
+            echo "::add-mask::$HUB_URL"
+          fi
+          dart tool/package.dart ${{ matrix.platform }} ${{ matrix.platform == 'macos' && format('--arch {0}', matrix.arch) || '' }} ${{ (env.IS_STABLE == 'true' || github.repository == 'BraveSail/FlClash') && '--env stable' || '' }}
 
       - name: Upload
         uses: actions/upload-artifact@v4
         with:
           name: artifact-${{ matrix.platform }}${{ matrix.arch && format('-{0}', matrix.arch) }}
           path: ./dist
+          retention-days: ${{ github.repository == 'BraveSail/FlClash' && 1 || 30 }}
           overwrite: true
 
   upload:
+    if: github.repository == 'concord-net/FlClash' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     permissions:
       contents: write
     needs: [ version, build, dart, plugins, android, rust, rust-core, windows-helper-test ]

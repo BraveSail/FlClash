@@ -1,5 +1,13 @@
 part of 'dto.dart';
 
+enum MeshNetwork {
+  tailscale,
+  directory;
+
+  static MeshNetwork parse(Object? name) =>
+      _enum(values, name, MeshNetwork.directory);
+}
+
 enum MeshState {
   starting,
   needsLogin,
@@ -103,6 +111,7 @@ final class MeshLoginFailed extends MeshLogin {
 
 @immutable
 class MeshStatus {
+  final MeshNetwork network;
   final MeshState state;
   final MeshLogin login;
   final String error;
@@ -116,6 +125,7 @@ class MeshStatus {
   final List<MeshPeer> peers;
 
   const MeshStatus({
+    this.network = MeshNetwork.tailscale,
     required this.state,
     this.login = const MeshLoginIdle(),
     this.error = '',
@@ -126,6 +136,7 @@ class MeshStatus {
   });
 
   factory MeshStatus.fromJson(JsonMap json) => MeshStatus(
+    network: MeshNetwork.parse(json['network']),
     state: MeshState.parse(json['state']),
     login: MeshLogin.fromJson(_map(json['login'])),
     error: json['error'] as String? ?? '',

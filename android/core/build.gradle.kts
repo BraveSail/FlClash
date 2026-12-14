@@ -2,6 +2,7 @@ import groovy.json.JsonSlurper
 import org.gradle.process.ExecSpec
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import java.io.ByteArrayOutputStream
+import java.security.MessageDigest
 import javax.inject.Inject
 
 plugins {
@@ -88,13 +89,6 @@ val cargoExecutablePath =
         "The Android Core is built with cargo, which needs Rust on PATH",
     )
 
-val goExecutablePath =
-    toolPath(
-        "go",
-        listOf("/opt/homebrew/bin", "/usr/local/go/bin", "/usr/local/bin"),
-        "The Tailscale library in the Android Core is built with Go, which needs Go on PATH",
-    )
-
 // An object, not a script function: a task class that calls a script function becomes an inner
 // class, which Gradle cannot instantiate.
 object Ndk {
@@ -120,9 +114,6 @@ abstract class CargoBuild : DefaultTask() {
     abstract val cargoExecutable: Property<String>
 
     @get:Internal
-    abstract val goExecutable: Property<String>
-
-    @get:Internal
     abstract val checkoutDirectory: DirectoryProperty
 
     /** Each entry is a triple, its ABI directory and its NDK clang prefix. */
@@ -146,6 +137,7 @@ abstract class CargoBuild : DefaultTask() {
         val ndk = ndkDirectory.get().asFile
         val bin = Ndk.bin(ndk)
         val host = bin.parentFile
+        val sysroot = host.resolve("sysroot").invariantSeparatorsPath
         val api = androidApi.get()
         val checkout = checkoutDirectory.get().asFile.absoluteFile.normalize()
         val target = workspace.get().asFile.resolve(System.getenv("CARGO_TARGET_DIR")?.ifEmpty { null } ?: "target")
@@ -158,7 +150,10 @@ abstract class CargoBuild : DefaultTask() {
         abis.get().forEach { (triple, abi, clangPrefix) ->
             val underscored = triple.replace('-', '_')
             val dist = temporaryDir.resolve("dist/$abi")
-            val clang = bin.resolve("$clangPrefix$api-clang").path
+            val windows = System.getProperty("os.name").startsWith("Windows")
+            val wrapper = if (windows) ".cmd" else ""
+            val exe = if (windows) ".exe" else ""
+            val clang = bin.resolve("$clangPrefix$api-clang$wrapper").path
             // boring-sys assembles its own Android CMake arguments, which recent CMake rejects at link time,
             // and it honours a toolchain file instead.
             val toolchain = temporaryDir.resolve("$abi.toolchain.cmake")
@@ -175,14 +170,15 @@ abstract class CargoBuild : DefaultTask() {
                 environment("ANDROID_NDK_HOME", ndk.path)
                 environment("ANDROID_NDK_ROOT", ndk.path)
                 environment("CC_$underscored", clang)
-                environment("CXX_$underscored", "$clang++")
-                environment("AR_$underscored", bin.resolve("llvm-ar").path)
+                environment("CXX_$underscored", bin.resolve("$clangPrefix$api-clang++$wrapper").path)
+                if (windows) environment("CMAKE_GENERATOR_$underscored", "Ninja")
+                environment("AR_$underscored", bin.resolve("llvm-ar$exe").path)
                 environment("CARGO_TARGET_${underscored.uppercase()}_LINKER", clang)
                 environment("CMAKE_TOOLCHAIN_FILE_$underscored", toolchain.path)
                 // bindgen runs the host's libclang, which does not know the NDK sysroot.
                 environment(
                     "BINDGEN_EXTRA_CLANG_ARGS_$underscored",
-                    "--sysroot=${host.resolve("sysroot").path} --target=$clangPrefix$api",
+                    "--sysroot=\"$sysroot\" --target=$clangPrefix$api",
                 )
                 // The APK ships no libc++_shared.so for boring-sys to load.
                 environment("BORING_BSSL_RUST_CPPLIB", "c++_static")
@@ -190,7 +186,6 @@ abstract class CargoBuild : DefaultTask() {
             }
             execOperations.exec {
                 ndkEnvironment()
-                environment("GO", goExecutable.get())
                 workingDir(workspace)
                 commandLine(
                     cargoExecutable.get(), "run", "--locked", "--target", "host-tuple", "-p", "xtask", "--",
@@ -211,7 +206,15 @@ abstract class CargoBuild : DefaultTask() {
                 commandLine(cargoExecutable.get(), "build", "--release", "--locked", "--target", triple)
             }
             val manifest = JsonSlurper().parse(dist.resolve("dist.json")) as Map<*, *>
-            val published = listOf("core", "tsnet").map { dist.resolve((manifest[it] as Map<*, *>)["file"] as String) }
+            check(manifest["schema"] == 2 && manifest["mesh"] == "directory-v1" &&
+                manifest["libraries"] == emptyList<Any>() && "tsnet" !in manifest) { "Unexpected Core artifacts" }
+            val core = manifest["core"] as Map<*, *>
+            check(core["file"] == "libconcord.so")
+            val library = dist.resolve("libconcord.so")
+            val digest = MessageDigest.getInstance("SHA-256")
+                .digest(library.readBytes()).joinToString("") { "%02x".format(it) }
+            check(digest == core["sha256"]) { "Core checksum mismatch" }
+            val published = listOf(library)
             built += abi to published + target.resolve("$triple/release/libcore_jni.so")
         }
         // Only this run's ABIs, and only their named files, so nothing from an earlier selection stays;
@@ -261,7 +264,6 @@ val cargoCore =
         glue.set(layout.projectDirectory.dir("jni"))
         checkoutDirectory.set(rootProject.layout.projectDirectory.dir(".."))
         cargoExecutable.set(cargoExecutablePath)
-        goExecutable.set(goExecutablePath)
         abis.set(cargoAbis.map { listOf(it.triple, it.abi, it.clangPrefix) })
         androidApi.set(libs.versions.minSdk.get().toInt())
         ndkDirectory.set(androidComponents.sdkComponents.ndkDirectory)

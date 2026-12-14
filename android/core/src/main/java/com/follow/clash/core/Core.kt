@@ -31,6 +31,13 @@ object Core {
     }
 
     private val releasing = AtomicBoolean()
+    @Volatile private var addresses: List<String> = emptyList()
+
+    fun updateDirectoryAddresses(next: List<String>) {
+        if (addresses == next) return
+        addresses = next
+        client.send("directory.addresses", mapOf("addresses" to next))
+    }
     private val bridgeLock = Any()
     private val tunLock = Any()
     private var bridgeSession = 0L
@@ -71,6 +78,8 @@ object Core {
             val handle = NativeCore.adoptFd(fd)
             check(handle != 0L) { "the core is not running" }
             client.call("tun.start", options.params(handle))
+            client.send("directory.addresses", mapOf("addresses" to addresses))
+            client.send("directory.refresh")
         } catch (error: Exception) {
             NativeCore.setPlatformHost(null)
             throw error
@@ -174,8 +183,16 @@ internal fun CoreClient.quickSetup(
     setup: JsonElement,
     trustsCa: (String) -> Boolean,
 ): CompletableFuture<JsonElement?> =
-    callAsync("core.init", init)
-        .thenCompose { callAsync("mitm.certificate").exceptionally { null } }
-        .thenApplyAsync { answer -> withTrustedCa(setup, answer, trustsCa) }
-        .thenCompose { params -> callAsync("config.apply", params) }
-        .thenCompose { callAsync("engine.start") }
+    callAsync("core.init", init).thenCompose {
+        val config = setup.deepCopy()
+        val directory = if (config.isJsonObject) config.asJsonObject.remove("directory") else null
+        val bound = if (directory != null && !directory.isJsonNull) {
+            callAsync("directory.bind", directory)
+        } else {
+            CompletableFuture.completedFuture(null)
+        }
+        bound.thenCompose { callAsync("mitm.certificate").exceptionally { null } }
+            .thenApplyAsync { answer -> withTrustedCa(config, answer, trustsCa) }
+            .thenCompose { params -> callAsync("config.apply", params) }
+            .thenCompose { callAsync("engine.start") }
+    }

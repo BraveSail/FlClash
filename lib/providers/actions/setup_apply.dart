@@ -46,6 +46,7 @@ typedef _BuildProfileFn =
     Future<BuiltProfile> Function({
       required SetupState setupState,
       required ConfigInputs inputs,
+      String? source,
     });
 
 class _SetupConfigApplier {
@@ -69,6 +70,7 @@ class _SetupConfigApplier {
   final bool Function(DesktopCoreSession? session) _admitsTun;
   final _BuildProfileFn _buildProfile;
   final Profile? Function() _recoverMissing;
+  late final directory = _DirectoryLink(_readRef, _core);
 
   var lastPushDuration = Duration.zero;
 
@@ -167,6 +169,7 @@ class _SetupConfigApplier {
 
   Future<Profile?> _refreshCurrentProfile() async {
     var profile = _ref.read(currentProfileProvider) ?? _recoverMissing();
+    if (isHubProfile(profile)) return profile;
     // A refresh failure is surfaced by safeRun; setup keeps the old profile.
     final nextProfile = await globalState.safeRun(
       () => profile?.checkAndUpdateAndCopy(
@@ -183,13 +186,21 @@ class _SetupConfigApplier {
   Future<void> _pushToCore({
     required Profile? profile,
     required BuiltProfile? realProfile,
+    required _DirectoryOffer? offer,
     required SetupParams setupParams,
     required DesktopCoreSession? session,
     required Future<void> Function()? preloadInvoke,
     required FutureOr Function()? onUpdated,
   }) async {
     final yamlString = realProfile?.yaml ?? '';
-    if (setupParams.base == null) {
+    final managed = isHubProfile(profile) && !_ref.read(safeModeProvider);
+    if (managed &&
+        (realProfile == null ||
+            profile?.id != _ref.read(currentProfileIdProvider))) {
+      directory.rejected(offer);
+      throw StateError('Managed profile failed to prepare or changed');
+    }
+    if (!managed && setupParams.base == null) {
       final configFilePath = await appPath.configFilePath;
       await File(configFilePath).writeAsStringAtomically(yamlString);
     }
@@ -212,6 +223,8 @@ class _SetupConfigApplier {
     try {
       await _core().setupConfig(
         params: setupParams,
+        directoryCandidate: offer?.id,
+        directoryYaml: managed && setupParams.base == null ? yamlString : null,
         generation: session?.connectionGeneration,
         preloadInvoke: preloadInvoke,
         onApplied: () {
@@ -221,7 +234,7 @@ class _SetupConfigApplier {
         },
       );
     } on CoreMethodException catch (error) {
-      if (error.kind != 'rejected') {
+      if (managed || error.kind != 'rejected') {
         rethrow;
       }
       outcome = ApplyOutcome.rejected;
@@ -231,6 +244,7 @@ class _SetupConfigApplier {
       await globalState.safeRun(() => onUpdated?.call());
       throw MessageException(error.message);
     } finally {
+      if (outcome != ApplyOutcome.applied) directory.rejected(offer);
       sync.applyEnded(profileId, outcome: outcome);
       if (realProfile == null && outcome == ApplyOutcome.rejected) {
         try {
@@ -287,6 +301,7 @@ class _SetupConfigApplier {
       case _Admitted(session: final admitted):
         session = admitted;
     }
+    final offer = await directory.select(profile);
     final pushWatch = Stopwatch()..start();
     final inputs = _effectiveInputs(session);
     // Recaptured so _start's catch can roll back after safeRun swallows it.
@@ -302,7 +317,11 @@ class _SetupConfigApplier {
         final realProfile = await globalState.safeRun(() async {
           final state = await _ref.read(setupStateProvider(profile?.id).future);
           setupState = state;
-          final built = await _buildProfile(setupState: state, inputs: inputs);
+          final built = await _buildProfile(
+            setupState: state,
+            inputs: inputs,
+            source: offer?.path,
+          );
           _reportIgnoredInbounds(state.profileId, built.ignoredInbounds);
           return built;
         }, title: 'build profile');
@@ -322,11 +341,11 @@ class _SetupConfigApplier {
           };
           if (onceApplied case AppliedRunning(
             :final md5,
-          ) when md5 == globalState.lastConfigMd5 && !force) {
+          ) when offer == null && md5 == globalState.lastConfigMd5 && !force) {
             unchanged = onceApplied;
             return;
           }
-          await _markUnknown();
+          if (!isHubProfile(profile)) await _markUnknown();
         } catch (e, s) {
           prepareFailure = (e, s);
           return;
@@ -335,6 +354,7 @@ class _SetupConfigApplier {
           await _pushToCore(
             profile: profile,
             realProfile: realProfile,
+            offer: offer,
             setupParams: setupParams,
             session: session,
             preloadInvoke: preloadInvoke,

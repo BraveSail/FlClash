@@ -212,7 +212,7 @@ extension ServiceFaultL10n on ServiceFault {
       FaultService.tproxy => appLocalizations.tproxyPort,
       FaultService.tun => appLocalizations.tun,
       FaultService.dns => appLocalizations.dnsServer,
-      FaultService.mesh => appLocalizations.tailscale,
+      FaultService.mesh => appLocalizations.meshNetworks,
       FaultService.listener => appLocalizations.inbound,
       FaultService.unknown => appLocalizations.other,
     };

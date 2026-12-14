@@ -17,6 +17,7 @@ export 'function.dart';
 export 'future.dart';
 export 'headers.dart';
 export 'http.dart';
+export 'hub_config.dart';
 export 'indexing.dart';
 export 'input_entries.dart';
 export 'input_limits.dart';

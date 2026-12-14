@@ -147,11 +147,11 @@ void main() {
       expect(config['sniffer']['sniff']['HTTP']['ports'], ['80', '443']);
       expect(
         config['proxy-providers']['remote']['path'],
-        startsWith('/profiles/providers/7/proxies/'),
+        startsWith(join('/profiles', 'providers', '7', 'proxies') + separator),
       );
       expect(
         config['rule-providers']['remote']['path'],
-        startsWith('/profiles/providers/7/rules/'),
+        startsWith(join('/profiles', 'providers', '7', 'rules') + separator),
       );
       expect(config['rules'], [
         'DOMAIN-SUFFIX,added.example,Original',
@@ -1307,25 +1307,17 @@ void main() {
       expect(config['rules'], ['MATCH,DIRECT']);
     });
 
-    test('on replaces the mesh section the profile brought', () async {
-      final config = await build(
-        const Tailscale(enable: true, hostname: 'laptop', acceptRoutes: true),
-      );
+    test(
+      'stale tailnet settings cannot activate the removed provider',
+      () async {
+        final config = await build(
+          const Tailscale(enable: true, hostname: 'laptop', acceptRoutes: true),
+        );
 
-      expect(config['mesh'], {
-        'tailscale': {
-          'enable': true,
-          'accept-routes': true,
-          'ephemeral': false,
-          'exit-node-allow-lan-access': false,
-          'hostname': 'laptop',
-        },
-      });
-      expect(config['rules'], [
-        'DOMAIN-SUFFIX,ts.net,TAILSCALE',
-        'MATCH,DIRECT',
-      ]);
-    });
+        expect(config.containsKey('mesh'), isFalse);
+        expect(config['rules'], ['MATCH,DIRECT']);
+      },
+    );
   });
 
   test('log and list tasks produce stable mapped output', () async {

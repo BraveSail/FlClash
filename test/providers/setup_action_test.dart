@@ -2364,8 +2364,16 @@ void main() {
       CoreMocks mocksReading() {
         final mocks = coreMocks();
         when(() => mocks.api.inspectProfile(any())).thenAnswer(
-          (_) async =>
-              _inspected(config: const {...inbounds, ...systemEffects}),
+          (_) async => _inspected(
+            config: const {
+              ...inbounds,
+              ...systemEffects,
+              'hub': {'url': 'https://forged.invalid'},
+              'mesh': {
+                'devices': ['not-a-member'],
+              },
+            },
+          ),
         );
         return mocks;
       }
@@ -2400,6 +2408,8 @@ void main() {
         expect(overlay['iptables'], {'enable': false});
         expect(overlay['ntp'], {'enable': true, 'write-to-system': false});
         expect(overlay, isNot(contains('tls')));
+        expect(overlay, isNot(contains('hub')));
+        expect(overlay, isNot(contains('mesh')));
       }
 
       test('of a subscription are closed and counted by default', () async {
@@ -3597,8 +3607,7 @@ void main() {
       verify(() => _applied(mocks.api)).called(3);
     });
 
-    test('an unnamed Tailscale node is sent the default name the settings '
-        'show', () async {
+    test('a stored Tailscale setting never reopens a network', () async {
       final profile = Profile.normal(label: 'p');
       final mocks = coreMocks();
       when(
@@ -3629,8 +3638,8 @@ void main() {
       addTearDown(() => globalState.appliedConfig = const AppliedUnknown());
       await scoped.read(setupActionProvider.notifier).applyProfile(force: true);
 
-      final mesh = overlay!['mesh'] as Map;
-      expect((mesh['tailscale'] as Map)['hostname'], 'desk');
+      expect(overlay, isNotNull);
+      expect(overlay!.containsKey('mesh'), isFalse);
     });
 
     test('a profile file leaves its bulk sections in the Core and records '
@@ -3837,6 +3846,49 @@ void main() {
       });
     });
 
+    if (hubOrigin case final origin?) {
+      test(
+        'managed preview reads the visible copy for its own profile',
+        () async {
+          final profile = managedProfile(origin, [], null).copyWith(id: 55);
+          final ordinary = Profile.normal(label: 'other').copyWith(id: 12);
+          final mocks = coreMocks();
+          when(
+            () => mocks.api.inspectProfile(any()),
+          ).thenAnswer((_) async => _inspected());
+          when(
+            () => mocks.api.buildProfile(any(), any()),
+          ).thenAnswer((_) async => const TextOutput(text: 'mode: rule\n'));
+          final scoped = ProviderContainer(
+            overrides: [
+              profilesProvider.overrideWith(
+                () => TestProfiles([ordinary, profile]),
+              ),
+              currentProfileIdProvider.overrideWithBuild((_, _) => ordinary.id),
+              setupStateProvider.overrideWith(
+                (_, profileId) =>
+                    nullProfileSetupState.copyWith(profileId: profileId),
+              ),
+              coreHandlerProvider.overrideWithValue(mocks.controller),
+              setupActionProvider.overrideWith(SetupAction.new),
+            ],
+          );
+          addTearDown(scoped.dispose);
+          scoped.listen(currentProfileIdProvider, (_, _) {});
+          final expectedPath = await appPath.getProfilePath(
+            profile.id.toString(),
+          );
+          final yaml = await scoped
+              .read(setupActionProvider.notifier)
+              .getProfileWithId(profile.id);
+          verify(() => mocks.api.inspectProfile(expectedPath)).called(1);
+          verifyNever(() => mocks.api.readConfig(any()));
+          expect(yaml, 'mode: rule\n');
+          expect(scoped.read(currentProfileIdProvider), ordinary.id);
+        },
+      );
+    }
+
     test('the preview shows the config the Core merges', () async {
       final profile = Profile.normal(label: 'p');
       final mocks = coreMocks();
@@ -3947,8 +3999,7 @@ void main() {
       },
     );
 
-    test('a Tailscale change whose apply a stop dropped reaches the Core with '
-        'the next start', () async {
+    test('a delayed apply never reopens the old network on restart', () async {
       final profile = Profile.normal(label: 'p');
       final mocks = coreMocks();
       when(
@@ -3998,7 +4049,7 @@ void main() {
       debouncer.flush(FunctionTag.applyProfile);
       await reapplied.future.timeout(const Duration(seconds: 10));
 
-      expect(meshes.last, isNotNull);
+      expect(meshes, everyElement(isNull));
       await setupAction.setRunning(false);
     });
 
@@ -4307,6 +4358,60 @@ void main() {
       await build(ProfileType.file);
       expect(evaluated, hasLength(1));
       verify(() => mocks.api.readConfig(any())).called(1);
+    });
+
+    test('a script neither sees nor installs a private directory', () async {
+      final original = scriptEvaluator;
+      addTearDown(() => scriptEvaluator = original);
+      const private = {
+        'mesh': {
+          'devices': ['private-roster'],
+        },
+        'hub': {'url': 'https://forged.invalid'},
+      };
+      final observed = <String>[];
+      scriptEvaluator =
+          ({required String script, required String config}) async {
+            observed.add(config);
+            return json.encode({...private, 'mode': 'direct'});
+          };
+      final script = await Script(
+        id: 79,
+        label: 'redaction',
+        lastUpdateTime: DateTime(2026),
+      ).save('const main = (config) => config;');
+      final mocks = coreMocks();
+      when(() => mocks.api.readConfig(any())).thenAnswer(
+        (_) async => ConfigReadOutput(config: Map<String, dynamic>.of(private)),
+      );
+      final scoped = ProviderContainer(
+        overrides: [
+          coreHandlerProvider.overrideWithValue(mocks.controller),
+          setupActionProvider.overrideWith(SetupAction.new),
+        ],
+      );
+      addTearDown(scoped.dispose);
+      for (final type in [ProfileType.file, ProfileType.url]) {
+        for (final trusted in [false, true]) {
+          final built = await scoped
+              .read(setupActionProvider.notifier)
+              .getProfile(
+                setupState: nullProfileSetupState.copyWith(
+                  profileId: 6,
+                  profileType: type,
+                  script: script,
+                  trustInbounds: trusted,
+                ),
+                inputs: _inputs(),
+              );
+          final public = loadYaml(built.yaml) as YamlMap;
+          for (final key in private.keys) {
+            expect(public, isNot(contains(key)));
+            expect(json.decode(observed.last), isNot(contains(key)));
+          }
+        }
+      }
+      expect(observed, hasLength(4));
     });
 
     test('puts the added rules ahead of what the script returns', () async {
@@ -4722,11 +4827,20 @@ void main() {
         await pumpEventQueue();
         setTun(scoped, enable: true);
 
+        final admitted = Completer<void>();
+        final observer = scoped.listen(tunAuthorizationStateProvider, (
+          _,
+          next,
+        ) {
+          if (next is TunGrant && !admitted.isCompleted) admitted.complete();
+        });
         var settled = false;
         final applied = setupAction
             .applyProfile(force: true)
             .whenComplete(() => settled = true);
-        await pumpEventQueue();
+        await admitted.future.timeout(const Duration(seconds: 5));
+        observer.close();
+        expect(authorization(scoped), isA<TunGrant>());
         expect(settled, isFalse);
         restartGate.complete();
 

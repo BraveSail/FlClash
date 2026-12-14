@@ -39,6 +39,7 @@ _Vocabulary _enum<T extends Enum>(
 /// Each closed set of strings of the schema that Dart reads into an enum, by
 /// its name in `$defs`.
 final Map<String, _Vocabulary> _vocabularies = {
+  'MeshNetwork': _enum(MeshNetwork.values, parse: MeshNetwork.parse),
   'EngineState': _enum(
     EngineState.values,
     parse: EngineState.parse,

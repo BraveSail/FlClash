@@ -251,7 +251,7 @@ fn install_copy_of_helper(owner_sid: &str) -> Result<PathBuf> {
         std::fs::create_dir_all(&destination)
             .with_context(|| format!("create {}", destination.display()))?;
         verify_path(&destination, owner_sid)?;
-        let files: Vec<&str> = [helper.as_str(), env!("CORE_NAME"), env!("CORE_LIBRARY")]
+        let files: Vec<&str> = [helper.as_str(), env!("CORE_NAME")]
             .into_iter()
             .filter(|name| !name.is_empty())
             .collect();

@@ -105,6 +105,48 @@ final class RpcCoreApi implements CoreApi {
         .expand((frame) => [?frame.snapshot, ...frame.events]);
   }
 
+  JsonMap _directory(Object? value) => _object(_object(value)['status']);
+
+  @override
+  Future<JsonMap> bindDirectory({
+    bool inactive = false,
+    required String url,
+    required int profileId,
+    required String deviceName,
+    required String deviceOs,
+  }) => _call(
+    'directory.bind',
+    _directory,
+    params: {
+      'url': url,
+      'profileId': profileId,
+      'inactive': inactive,
+      'deviceName': deviceName,
+      'deviceOs': deviceOs,
+    },
+  );
+
+  @override
+  Future<JsonMap> refreshDirectory() => _call('directory.refresh', _directory);
+  @override
+  Future<JsonMap> unbindDirectory() => _call('directory.unbind', _directory);
+  @override
+  Future<JsonMap> directoryStatus() => _call('directory.status', _directory);
+  @override
+  Future<JsonMap> directoryAddresses(List<String> addresses) => _call(
+    'directory.addresses',
+    _directory,
+    params: {'addresses': addresses},
+  );
+  @override
+  Stream<JsonMap> watchDirectory() => client
+      .watch<JsonMap, JsonMap>(
+        'directory.watch',
+        decodeSnapshot: _directory,
+        decodeEvent: _directory,
+      )
+      .expand((frame) => [?frame.snapshot, ...frame.events]);
+
   @override
   Future<MeshStatus> tailnetStatus() => _call(
     'mesh.status',
@@ -154,6 +196,8 @@ final class RpcCoreApi implements CoreApi {
 
   @override
   Future<List<WarningInfo>> applyConfig({
+    String? directoryCandidate,
+    String? directoryYaml,
     String? profilePath,
     JsonMap? overlay,
     Map<String, String> selection = const {},
@@ -166,6 +210,8 @@ final class RpcCoreApi implements CoreApi {
       (r) => warningsOf(_object(r)),
       generation: generation,
       params: {
+        'directoryCandidate': ?directoryCandidate,
+        'directoryYaml': ?directoryYaml,
         if (profilePath != null) 'profile': _profile(profilePath),
         'overlay': ?overlay,
         'selection': selection,

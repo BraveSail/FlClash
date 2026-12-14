@@ -176,11 +176,6 @@ void main() {
         'downloading',
         'consent',
         'warnings',
-        'tailnet',
-        'tailnetConnecting',
-        'tailnetSignIn',
-        'tailnetApproval',
-        'tailnetFailed',
         'running',
       ],
     );

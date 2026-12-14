@@ -20,6 +20,7 @@ import 'package:path/path.dart';
 import 'package:riverpod/riverpod.dart';
 
 import '../helpers/app_paths.dart';
+import '../helpers/temp_home.dart';
 import '../helpers/core_mocks.dart';
 import '../helpers/database.dart';
 import '../helpers/module_reads.dart';
@@ -67,7 +68,7 @@ void main() {
     addTearDown(() => HttpOverrides.global = bindingOverrides);
     holds = {};
     home = await Directory.systemTemp.createTemp('mitm_modules_action');
-    addTearDown(() => home.delete(recursive: true));
+    addTearDown(() => removeTestHome(home));
     await useAppPaths(home);
     testDatabase = useTestDatabase();
     reads = {};

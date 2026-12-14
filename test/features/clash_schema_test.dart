@@ -9,6 +9,11 @@ import '../helpers/concord_config.dart';
 
 void main() {
   final top = clashConfigSchema.fields;
+  test('private network configuration is never suggested in the editor', () {
+    for (final name in ['mesh', 'hub', 'tailscale']) {
+      expect(top.containsKey(name), isFalse);
+    }
+  });
   final proxy = top['proxies']!.entry!;
   final group = top['proxy-groups']!.entry!;
   final sections = {

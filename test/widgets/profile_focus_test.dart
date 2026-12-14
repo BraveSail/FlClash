@@ -227,6 +227,31 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  if (hubOrigin case final origin?) {
+    testWidgets(
+      'the managed menu offers refresh and preview without source actions',
+      (tester) async {
+        final l = currentAppLocalizations;
+        final managed = managedProfile(origin, [], null);
+        final local = urlProfile('other');
+        final container = await pumpProfiles(
+          tester,
+          profiles: [local, managed],
+        );
+        await openProfileMenu(tester, managed.realLabel);
+        expect(find.text(l.sync), findsOneWidget);
+        expect(find.text(l.edit), findsNothing);
+        expect(find.text(l.delete), findsNothing);
+        await tester.tap(find.text(l.more).last);
+        await tester.pumpAndSettle();
+        expect(find.text(l.runtimeConfig), findsOneWidget);
+        expect(find.text(l.copyLink), findsNothing);
+        expect(find.text(l.qrcode), findsNothing);
+        expect(container.read(currentProfileIdProvider), local.id);
+      },
+    );
+  }
+
   testWidgets('an external profile lists extend and keeps its final config '
       'under more', (tester) async {
     final l = currentAppLocalizations;

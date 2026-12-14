@@ -457,7 +457,6 @@ void _applyRulesAndGroups(
 ) {
   Set<String> exitOutbounds() => {
     ...data.outboundNames ?? outboundNamesOf(rawConfig),
-    if (data.tailscale.enable) tailscaleOutbound,
   };
   List<String> rules = [];
   if (data.rules.isEmpty) {
@@ -472,9 +471,7 @@ void _applyRulesAndGroups(
       );
       final finalAddedRules = [
         for (final rule in data.addedRules)
-          if (data.tailscale.enable ||
-              rule.customExit ||
-              rule.ruleTarget != tailscaleOutbound)
+          if (rule.customExit || rule.ruleTarget != tailscaleOutbound)
             (rule.customExit && rule.ruleTarget != null
                     ? rule.copyWith(ruleTarget: exitTarget(rule.ruleTarget!))
                     : rule)
@@ -506,15 +503,6 @@ void _applyRulesAndGroups(
   rawConfig['rules'] = rules;
 }
 
-void _applyMesh(Map<dynamic, dynamic> rawConfig, MakeRealProfileState data) {
-  rawConfig.remove('mesh');
-  final tailscale = data.tailscale;
-  if (!tailscale.enable) {
-    return;
-  }
-  rawConfig['mesh'] = {'tailscale': tailscale.coreJson()};
-}
-
 Future<RealProfile> _makeRealProfileTask(MakeRealProfileState data) async {
   final rawConfig = Map.from(data.rawConfig);
   final os = data.os ?? Platform.operatingSystem;
@@ -527,7 +515,8 @@ Future<RealProfile> _makeRealProfileTask(MakeRealProfileState data) async {
     _disableHostEffects(rawConfig);
   }
   _applyRulesAndGroups(rawConfig, data);
-  _applyMesh(rawConfig, data);
+  rawConfig.remove('mesh');
+  rawConfig.remove('hub');
   final yaml = await _encodeYaml(Map<String, dynamic>.from(rawConfig));
   return (
     yaml: yaml,

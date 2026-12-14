@@ -117,6 +117,19 @@ bool _isTextFieldFocused() {
 }
 
 void main() {
+  if (hubOrigin case final origin?) {
+    testWidgets('a managed profile has no editable fields or save button', (
+      tester,
+    ) async {
+      final managed = managedProfile(origin, [], null);
+      await pumpEditProfile(tester, profile: managed);
+      expect(find.text(managed.realLabel), findsWidgets);
+      expect(find.byType(EditableText), findsNothing);
+      expect(find.byTooltip(currentAppLocalizations.save), findsNothing);
+      expect(find.text(managed.url), findsNothing);
+    });
+  }
+
   testWidgets('tabbing into the edit page reaches the form past its bar', (
     tester,
   ) async {

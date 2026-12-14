@@ -7,6 +7,7 @@ import 'package:collection/collection.dart';
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
 import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/database/profile_recovery.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
@@ -78,6 +79,7 @@ class Database extends _$Database {
       setup: (raw) {
         raw.execute('PRAGMA journal_mode = WAL');
         raw.execute('PRAGMA busy_timeout = 5000');
+        ProfileDatabaseRecovery.beforeUpgrade(raw, file);
       },
     );
   }

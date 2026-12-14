@@ -1,7 +1,5 @@
-import 'dart:convert';
 import 'dart:io';
 
-import 'package:crypto/crypto.dart';
 import 'package:fl_clash/common/release_asset.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
@@ -25,24 +23,13 @@ PackageContext _context(Directory root, ReleaseOs os) {
 }
 
 void main() {
-  test('a Core passes only with the SHA-256 of the library beside it', () {
-    final library = utf8.encode('library');
-    final pinned = utf8.encode('core ${sha256.convert(library)} core');
-
-    expect(unpinnedHash(core: pinned, library: library), isNull);
-    expect(
-      unpinnedHash(core: pinned, library: utf8.encode('rebuilt')),
-      sha256.convert(utf8.encode('rebuilt')).toString(),
-    );
-  });
-
   test(
-    'verifyTsnetPin skips Android and checks every desktop bundle',
+    'verifyDirectoryBundle skips Android and checks every desktop bundle',
     () async {
       final root = Directory.systemTemp.createTempSync('tsnet_pin_test_');
       addTearDown(() => root.deleteSync(recursive: true));
 
-      expect(verifyTsnetPin(_context(root, ReleaseOs.android)), isNull);
+      expect(verifyDirectoryBundle(_context(root, ReleaseOs.android)), isNull);
 
       final cases = [
         (
@@ -69,12 +56,8 @@ void main() {
       for (final item in cases) {
         final dir = Directory(p.join(root.path, item.bundle))
           ..createSync(recursive: true);
-        final bytes = utf8.encode('lib-${item.os.name}');
-        final hash = sha256.convert(bytes).toString();
-        File(p.join(dir.path, item.library)).writeAsBytesSync(bytes);
-        File(p.join(dir.path, item.core)).writeAsStringSync('core $hash');
-
-        final task = verifyTsnetPin(_context(root, item.os))!;
+        File(p.join(dir.path, item.core)).writeAsStringSync('core');
+        final task = verifyDirectoryBundle(_context(root, item.os))!;
         await task.run(verbose: false);
 
         File(p.join(dir.path, item.library)).writeAsStringSync('tampered');

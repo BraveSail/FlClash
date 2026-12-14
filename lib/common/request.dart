@@ -14,6 +14,10 @@ import 'package:fl_clash/state.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:path/path.dart' show join;
 
+final class _NoPublishedRelease extends FormatException {
+  const _NoPublishedRelease(super.message);
+}
+
 class Request {
   static const _releasesPerPage = 100;
   static const _releasePages = 5;
@@ -114,7 +118,12 @@ class Request {
 
   /// Null when this build is current; throws when GitHub cannot be asked.
   Future<Map<String, dynamic>?> checkForUpdate(UpdateChannel channel) async {
-    final release = await newestRelease(channel);
+    final Map<String, dynamic> release;
+    try {
+      release = await newestRelease(channel);
+    } on _NoPublishedRelease {
+      return null;
+    }
     final remote = ReleaseVersion.tryParse(release['tag_name'] as String);
     final installed = installedReleaseVersion(globalState.packageInfo.version);
     return remote != null && remote > installed ? release : null;
@@ -155,7 +164,7 @@ class Request {
           break;
         }
       }
-      throw const FormatException('No release in the list');
+      throw const _NoPublishedRelease('No release in the list');
     } on DioException catch (error) {
       commonPrint.log(
         'release list API failed: ${compactError(error)}',
@@ -169,7 +178,7 @@ class Request {
     for (final tag in _candidates(releaseTagsOfFeed(response.data ?? ''))) {
       if (await _hasChecksums(tag)) return {'tag_name': tag};
     }
-    throw const FormatException('No release in the feed');
+    throw const _NoPublishedRelease('No release in the feed');
   }
 
   Iterable<String> _candidates(Iterable<String> tags) =>
@@ -206,6 +215,9 @@ class Request {
       );
       return response.data!;
     } on DioException catch (error) {
+      if (error.response?.statusCode == HttpStatus.notFound) {
+        throw const _NoPublishedRelease('No published release');
+      }
       commonPrint.log(
         'latest release API failed: ${compactError(error)}',
         logLevel: LogLevel.warning,

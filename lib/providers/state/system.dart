@@ -286,6 +286,20 @@ SharedState sharedState(Ref ref) {
       ),
     ),
   );
+  final profile = ref.watch(currentProfileProvider);
+  final origin = hubOrigin;
+  final directory =
+      profile != null &&
+          isHubProfile(profile) &&
+          origin != null &&
+          !ref.watch(safeModeProvider)
+      ? <String, Object?>{
+          'profileId': profile.id,
+          'url': origin.toString(),
+          'deviceName': Platform.localHostname,
+          'deviceOs': Platform.operatingSystem,
+        }
+      : null;
   return SharedState(
     currentProfileName: currentProfileName,
     onlyStatisticsProxy: appSetting.onlyStatisticsProxy,
@@ -293,7 +307,7 @@ SharedState sharedState(Ref ref) {
     stopText: currentAppLocalizations.stop,
     stopTip: currentAppLocalizations.stopVpn,
     startTip: currentAppLocalizations.startVpn,
-    setupParams: ref.watch(setupParamsProvider),
+    setupParams: ref.watch(setupParamsProvider).copyWith(directory: directory),
     vpnOptions: ref.watch(vpnOptionsProvider).value,
     mitm: ref.watch(
       patchClashConfigProvider.select((config) => config.mitm.enable),

@@ -15,7 +15,6 @@ import 'live_status_deck.dart';
 import 'mitm_consent_status.dart';
 import 'service_faults_status.dart';
 import 'status_badge.dart';
-import 'tailnet_status.dart';
 
 /// What is happening now and still needs the user: one card each in the deck.
 abstract class LiveStatus {
@@ -122,7 +121,6 @@ const liveStatusSources = <LiveStatusSource>[
   (watch: watchUpdateStatuses, previews: updateStatusPreviews),
   (watch: watchMitmConsentStatuses, previews: mitmConsentStatusPreviews),
   (watch: watchConfigWarningStatuses, previews: configWarningStatusPreviews),
-  (watch: watchTailnetStatuses, previews: tailnetStatusPreviews),
 ];
 
 bool _isRunningCore(LiveStatus status) =>

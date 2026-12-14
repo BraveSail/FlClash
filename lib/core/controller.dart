@@ -179,12 +179,16 @@ extension type CoreController._(CoreBackend _backend) implements CoreBackend {
 
   Future<void> setupConfig({
     required SetupParams params,
+    String? directoryCandidate,
+    String? directoryYaml,
     Future<void> Function()? preloadInvoke,
     void Function()? onApplied,
     int? generation,
   }) async {
     final base = params.base;
     final apply = api.applyConfig(
+      directoryCandidate: directoryCandidate,
+      directoryYaml: directoryYaml,
       profilePath: base?.path,
       overlay: base?.overlay,
       selection: params.selectedMap,
@@ -219,15 +223,18 @@ extension type CoreController._(CoreBackend _backend) implements CoreBackend {
   Future<int> updateConfig(ConfigPatch patch, {int? generation}) =>
       api.patchConfig(patch, generation: generation);
 
-  Future<Map<String, dynamic>> readConfig(int id) async {
-    final path = await appPath.getProfilePath(id.toString());
+  Future<Map<String, dynamic>> readConfig(int id, {String? source}) async {
+    final path = source ?? await appPath.getProfilePath(id.toString());
     final read = await api.readConfig(path);
     return read.config ?? {};
   }
 
-  Future<Map<String, dynamic>> getProfileOutbounds(int id) async {
+  Future<Map<String, dynamic>> getProfileOutbounds(
+    int id, {
+    String? source,
+  }) async {
     final outbounds = await api.profileOutbounds(
-      await appPath.getProfilePath(id.toString()),
+      source ?? await appPath.getProfilePath(id.toString()),
     );
     return {
       'proxies': [
@@ -251,8 +258,11 @@ extension type CoreController._(CoreBackend _backend) implements CoreBackend {
     return lastMatchTarget((await api.inspectProfile(path)).matchRules);
   }
 
-  Future<({ProfileBase base, String path})> getProfileBase(int id) async {
-    final path = await appPath.getProfilePath(id.toString());
+  Future<({ProfileBase base, String path})> getProfileBase(
+    int id, {
+    String? source,
+  }) async {
+    final path = source ?? await appPath.getProfilePath(id.toString());
     final inspect = await api.inspectProfile(path);
     final base = profileBaseOf(inspect);
     final config = Map<String, dynamic>.from(base.config)..remove('rule');

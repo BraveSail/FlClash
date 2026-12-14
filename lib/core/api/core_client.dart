@@ -188,6 +188,19 @@ final class CoreClient {
         connectTimeout,
       );
       final hello = await call.result;
+      if (hubOrigin != null &&
+          !safeModeBuild &&
+          !hello.methods.toSet().containsAll(const {
+            'directory.bind',
+            'directory.status',
+            'directory.watch',
+            'directory.unbind',
+            'directory.refresh',
+          })) {
+        throw _unavailable(
+          'This managed build requires a directory-capable core',
+        );
+      }
       if (_helloGeneration == generation) {
         _session = hello;
       }

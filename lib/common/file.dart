@@ -67,11 +67,33 @@ extension FileExt on File {
 }
 
 extension FileSystemEntityExt on FileSystemEntity {
+  static final _deleting = <(String, Type, bool), Future<void>>{};
+
   Future<void> safeDelete({bool recursive = false}) async {
+    final key = (absolute.path, runtimeType, recursive);
+    while (true) {
+      final running = _deleting[key];
+      if (running == null) break;
+      await running;
+    }
+    final deletion = _deleteIfPresent(recursive);
+    _deleting[key] = deletion;
+    try {
+      await deletion;
+    } finally {
+      final _ = _deleting.remove(key);
+    }
+  }
+
+  Future<void> _deleteIfPresent(bool recursive) async {
     if (!await exists()) {
       return;
     }
-    await delete(recursive: recursive);
+    try {
+      await delete(recursive: recursive);
+    } on PathNotFoundException {
+      if (await exists()) rethrow;
+    }
   }
 }
 

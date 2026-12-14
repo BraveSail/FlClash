@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:code_assets/code_assets.dart';
+import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 import 'package:setup_hooks/src/dist.dart';
 import 'package:setup_hooks/src/error.dart';
@@ -99,17 +100,40 @@ void main() {
     }
 
     test('refuses another schema or a malformed input list', () {
+      final core = File(p.join(root.path, 'concord'))
+        ..writeAsStringSync('test');
       final good = {
-        'schema': 1,
-        'core': {'file': 'c', 'sha256': 's'},
-        'tsnet': {'file': 'l', 'sha256': 's'},
+        'schema': 2,
+        'mesh': 'directory-v1',
+        'libraries': <Object>[],
+        'core': {
+          'file': 'concord',
+          'sha256': sha256.convert(core.readAsBytesSync()).toString(),
+        },
         'inputs': {'files': <String>[], 'directories': <String>[]},
       };
-      expect(DistManifest.read(write(good)).core.file, 'c');
+      expect(DistManifest.read(write(good)).core.file, 'concord');
+      for (final change in [
+        {'schema': 1},
+        {
+          'tsnet': {'file': 'x'},
+        },
+        {
+          'libraries': ['other'],
+        },
+        {'mesh': 'other'},
+      ]) {
+        expect(
+          () => DistManifest.read(write({...good, ...change})),
+          throwsA(isA<BuildException>()),
+        );
+      }
+      core.writeAsStringSync('wrong');
       expect(
-        () => DistManifest.read(write({...good, 'schema': 2})),
+        () => DistManifest.read(write(good)),
         throwsA(isA<BuildException>()),
       );
+      core.writeAsStringSync('test');
       expect(
         () => DistManifest.read(
           write({

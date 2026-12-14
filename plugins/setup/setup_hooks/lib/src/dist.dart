@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:code_assets/code_assets.dart';
+import 'package:crypto/crypto.dart';
 import 'package:logging/logging.dart';
 import 'package:path/path.dart' as p;
 
@@ -22,7 +23,6 @@ class Dist {
   final DistManifest manifest;
 
   String get core => p.join(out, manifest.core.file);
-  String get library => p.join(out, manifest.library);
 }
 
 String _cacheDir(String rootDir) =>
@@ -101,13 +101,11 @@ String writeInfoPlist(String rootDir, String bundleId) {
 class DistManifest {
   const DistManifest({
     required this.core,
-    required this.library,
     required this.files,
     required this.directories,
   });
 
   final ({String file, String sha256}) core;
-  final String library;
   final List<String> files;
   final List<String> directories;
 
@@ -119,22 +117,36 @@ class DistManifest {
       throw BuildException('$path is not JSON: ${error.message}');
     }
     if (json case {
-      'schema': 1,
+      'schema': 2,
+      'mesh': 'directory-v1',
+      'libraries': [],
       'core': {'file': final String coreFile, 'sha256': final String coreSha},
-      'tsnet': {'file': final String library},
       'inputs': {
         'files': final List<Object?> files,
         'directories': final List<Object?> directories,
       },
     } when [...files, ...directories].every((name) => name is String)) {
+      if (json.containsKey('tsnet') ||
+          p.basename(coreFile) != coreFile ||
+          !const {
+            'concord',
+            'concord.exe',
+            'libconcord.so',
+          }.contains(coreFile)) {
+        throw BuildException('Unexpected Core artifact in $path');
+      }
+      final file = File(p.join(p.dirname(path), coreFile));
+      if (!file.existsSync() ||
+          sha256.convert(file.readAsBytesSync()).toString() != coreSha) {
+        throw BuildException('Core checksum mismatch in $path');
+      }
       return DistManifest(
         core: (file: coreFile, sha256: coreSha),
-        library: library,
         files: files.cast<String>(),
         directories: directories.cast<String>(),
       );
     }
-    throw BuildException('$path is not a schema 1 dist manifest');
+    throw BuildException('$path is not a directory-v1 dist manifest');
   }
 }
 

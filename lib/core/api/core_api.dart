@@ -212,6 +212,19 @@ abstract interface class CoreApi {
 
   /// The tailnet as it stands, with traffic counters, which change without a
   /// [watchTailnet] event.
+  Future<JsonMap> bindDirectory({
+    bool inactive = false,
+    required String url,
+    required int profileId,
+    required String deviceName,
+    required String deviceOs,
+  });
+  Future<JsonMap> refreshDirectory();
+  Future<JsonMap> unbindDirectory();
+  Future<JsonMap> directoryStatus();
+  Future<JsonMap> directoryAddresses(List<String> addresses);
+  Stream<JsonMap> watchDirectory();
+
   Future<MeshStatus> tailnetStatus();
 
   Stream<MeshStatus> watchTailnet();
@@ -234,6 +247,8 @@ abstract interface class CoreApi {
   /// A null [host] keeps the host settings in force; [hostSettingsOf] makes one.
   /// With [generation], the apply is for that connection only.
   Future<List<WarningInfo>> applyConfig({
+    String? directoryCandidate,
+    String? directoryYaml,
     String? profilePath,
     JsonMap? overlay,
     Map<String, String> selection = const {},

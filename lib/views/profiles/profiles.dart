@@ -437,14 +437,16 @@ class ProfileItem extends ConsumerWidget {
 
   List<PopupMenuItem> _menuItems(BuildContext context, WidgetRef ref) {
     final appLocalizations = context.appLocalizations;
+    final managed = isHubProfile(profile);
     final isUrl = profile.type == ProfileType.url;
     final isCustom = profile.type == ProfileType.custom;
     return [
-      PopupMenuItem(
-        glyph: AppGlyphs.edit,
-        label: appLocalizations.edit,
-        onPressed: () => _handleEdit(context),
-      ),
+      if (!managed)
+        PopupMenuItem(
+          glyph: AppGlyphs.edit,
+          label: appLocalizations.edit,
+          onPressed: () => _handleEdit(context),
+        ),
       if (isCustom) ...[
         PopupMenuItem(
           glyph: AppGlyphs.textShort,
@@ -488,7 +490,7 @@ class ProfileItem extends ConsumerWidget {
                 _handlePreview(context);
               },
             ),
-            if (isUrl)
+            if (isUrl && !managed)
               PopupMenuItem(
                 glyph: AppGlyphs.copy,
                 label: appLocalizations.copyLink,
@@ -496,7 +498,7 @@ class ProfileItem extends ConsumerWidget {
                   _handleCopyLink(context);
                 },
               ),
-            if (isUrl)
+            if (isUrl && !managed)
               PopupMenuItem(
                 glyph: AppGlyphs.qrCode,
                 label: appLocalizations.qrcode,
@@ -517,14 +519,15 @@ class ProfileItem extends ConsumerWidget {
             ),
           ],
         ),
-      PopupMenuItem(
-        danger: true,
-        glyph: AppGlyphs.delete,
-        label: appLocalizations.delete,
-        onPressed: () {
-          _handleDeleteProfile(context, ref);
-        },
-      ),
+      if (!managed)
+        PopupMenuItem(
+          danger: true,
+          glyph: AppGlyphs.delete,
+          label: appLocalizations.delete,
+          onPressed: () {
+            _handleDeleteProfile(context, ref);
+          },
+        ),
     ];
   }
 

@@ -272,36 +272,28 @@ void main() {
     await tester.pump(const Duration(seconds: 10));
   });
 
-  testWidgets('the home card asks for a link without leaving the card', (
-    tester,
-  ) async {
-    await pump(
-      tester,
-      const HostScaffold(
-        body: Align(
-          alignment: Alignment.topRight,
-          child: SizedBox(
-            height: 44,
-            child: LiveStatusButton(separateCore: false),
+  testWidgets(
+    'a directory-only build never offers a tailnet sign-in on the home card',
+    (tester) async {
+      await pump(
+        tester,
+        const HostScaffold(
+          body: Align(
+            alignment: Alignment.topRight,
+            child: SizedBox(
+              height: 44,
+              child: LiveStatusButton(separateCore: false),
+            ),
           ),
         ),
-      ),
-    );
-    await tester.tap(find.byTooltip('Live status'));
-    await settle(tester);
+      );
+      expect(find.byTooltip('Live status'), findsNothing);
+      await settle(tester);
 
-    await tester.tap(find.text('Sign in').hitTestable());
-    await settle(tester);
-    // The card's button stays enabled while it waits.
-    await tester.tap(find.text(_pending).hitTestable());
-    await settle(tester);
-
-    verify(() => core.api.loginTailnet()).called(1);
-    expect(find.text(_pending).hitTestable(), findsOneWidget);
-    expect(find.byType(TailscaleView), findsNothing);
-
-    await report(tester, _needsLogin(const MeshLoginReady(_link)));
-
-    expect(opened, [Uri.parse(_link)]);
-  });
+      expect(find.text('Sign in').hitTestable(), findsNothing);
+      verifyNever(() => core.api.loginTailnet());
+      expect(find.byType(TailscaleView), findsNothing);
+      expect(opened, isEmpty);
+    },
+  );
 }

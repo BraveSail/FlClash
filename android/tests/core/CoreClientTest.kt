@@ -211,6 +211,19 @@ class CoreClientTest {
     }
 
     @Test
+    fun `a background start binds the directory before applying the public config`() {
+        val core = FakeCore()
+        val setup = JsonParser.parseString("""{"options":{},"directory":{"profileId":72,"url":"https://control.test"}}""")
+        CoreClient(core).quickSetup(JsonObject(), setup) { false }.get(5, TimeUnit.SECONDS)
+        val methods = core.methods()
+        assertTrue(methods.indexOf("directory.bind") > methods.indexOf("core.init"))
+        assertTrue(methods.indexOf("directory.bind") < methods.indexOf("config.apply"))
+        val apply = core.sent.single { it.get("method").asString == "config.apply" }
+        assertTrue(!apply.getAsJsonObject("params").has("directory"))
+        assertTrue(setup.asJsonObject.has("directory"))
+    }
+
+    @Test
     fun `a quick setup checks the CA off the thread that delivers the Core's answers`() {
         val core = FakeCore { method, _ -> if (method == "mitm.certificate") null else RESULT }
         var checkedWhileDelivering: Boolean? = null

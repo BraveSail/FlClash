@@ -37,7 +37,23 @@ class ProfilesAction extends _$ProfilesAction {
         .put(profile.copyWith(selectedMap: selectedMap));
   }
 
+  Future<void> ensureHubProfile() async {
+    final origin = hubOrigin;
+    if (origin == null || ref.read(safeModeProvider)) return;
+    final current = ref.read(currentProfileIdProvider);
+    final profiles = ref.read(profilesProvider);
+    final managed = managedProfile(origin, profiles, current);
+    if (profiles.getProfile(managed.id) != managed) {
+      await ref.read(profilesProvider.notifier).putAndWait(managed);
+    }
+    if (current == null) {
+      ref.read(currentProfileIdProvider.notifier).value = managed.id;
+      await preferences.saveConfig(ref.read(configProvider));
+    }
+  }
+
   Future<void> deleteProfile(int id) async {
+    if (isHubProfile(ref.read(profilesProvider).getProfile(id))) return;
     await ref.read(profilesProvider.notifier).del(id);
     await clearEffect(id);
     final currentProfileId = ref.read(currentProfileIdProvider);
@@ -58,7 +74,9 @@ class ProfilesAction extends _$ProfilesAction {
       for (final profile in ref.read(profilesProvider)) profile.id,
     ]) {
       final profile = ref.read(profilesProvider).getProfile(id);
-      if (profile == null || !profile.autoUpdate) continue;
+      if (profile == null || !profile.autoUpdate || isHubProfile(profile)) {
+        continue;
+      }
       final isNotNeedUpdate = profile.lastUpdateDate
           ?.add(profile.autoUpdateDuration)
           .isBeforeNow;
@@ -153,6 +171,10 @@ class ProfilesAction extends _$ProfilesAction {
     Profile profile, {
     bool showLoading = false,
   }) async {
+    if (isHubProfile(profile)) {
+      await ref.read(setupActionProvider.notifier).refreshDirectory();
+      return;
+    }
     final operation = showLoading
         ? ref.read(updatingKeysProvider.notifier).start(profile.updatingKey)
         : null;

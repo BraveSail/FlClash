@@ -136,6 +136,9 @@ class Bootstrap {
         );
     final profiles = await database.profilesDao.query().get();
     container.read(profilesProvider.notifier).reorder(profiles);
+    if (!_bootDecision.isDegraded) {
+      await container.read(profilesActionProvider.notifier).ensureHubProfile();
+    }
     loadAppLocalizations(
       getLocaleForString(config.appSettingProps.locale) ??
           WidgetsBinding.instance.platformDispatcher.locale,

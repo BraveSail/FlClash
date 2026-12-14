@@ -26,7 +26,7 @@ class ClashProvidersAction extends _$ClashProvidersAction {
     if (before != null &&
         (latest == null || latest.fileName != before.fileName)) {
       if (latest?.fileName != read.fileName) {
-        unawaited(_clearCache(read));
+        await _clearCache(read);
       }
       return latest ?? read;
     }

@@ -127,6 +127,7 @@ class _EditProfileViewState extends ConsumerState<EditProfileView> {
   }
 
   Future<void> _handleConfirm() async {
+    if (isHubProfile(widget.profile)) return;
     if (_issue(context.appLocalizations) != null) {
       setState(() {
         _attempted = true;
@@ -317,6 +318,12 @@ class _EditProfileViewState extends ConsumerState<EditProfileView> {
   @override
   Widget build(BuildContext context) {
     final appLocalizations = context.appLocalizations;
+    if (isHubProfile(widget.profile)) {
+      return Scaffold(
+        title: widget.profile.realLabel,
+        body: const SizedBox.shrink(),
+      );
+    }
     final isUrl = widget.profile.type == ProfileType.url;
     final issue = _attempted ? _issue(appLocalizations) : null;
     final sections = [

@@ -18,6 +18,7 @@ class _SetupProfileBuilder {
   Ref get _ref => _readRef();
 
   Future<BuiltProfile> build({
+    String? source,
     required SetupState setupState,
     required ConfigInputs inputs,
   }) async {
@@ -28,7 +29,7 @@ class _SetupProfileBuilder {
     final scriptContent = isCustom ? null : await setupState.script?.content;
     final hasScript = scriptContent?.isNotEmpty == true;
     final profileBase = profileId != null && !isCustom && !hasScript
-        ? await core.getProfileBase(profileId)
+        ? await core.getProfileBase(profileId, source: source)
         : null;
     Map<String, dynamic> rawConfig = isCustom
         ? {
@@ -39,7 +40,12 @@ class _SetupProfileBuilder {
             ),
           }
         : profileBase?.base.config ??
-              (profileId == null ? {} : await core.readConfig(profileId));
+              (profileId == null
+                  ? {}
+                  : await core.readConfig(profileId, source: source));
+    rawConfig = Map<String, dynamic>.from(rawConfig)
+      ..remove('mesh')
+      ..remove('hub');
     final proxyGroups = isCustom ? setupState.proxyGroups : <ProxyGroup>[];
     final rules = isCustom ? setupState.rules : <Rule>[];
     var ignoredInbounds = 0;
@@ -83,6 +89,7 @@ class _SetupProfileBuilder {
             core,
             id,
             base.base.digest,
+            source,
           ),
           _ => null,
         },
@@ -91,9 +98,7 @@ class _SetupProfileBuilder {
             : lastMatchTarget(profileBase.base.matchRules),
         safeMode: _ref.read(safeModeProvider),
         mitmModules: setupState.mitmModules,
-        tailscale: await inputs.tailscale.withDefaultHostname(
-          () => _ref.read(tailnetDefaultHostnameProvider.future),
-        ),
+        tailscale: const Tailscale(),
         keepOverlay: profileBase != null,
       ),
     );
@@ -124,12 +129,13 @@ class _SetupProfileBuilder {
     CoreController core,
     int profileId,
     String digest,
+    String? source,
   ) async {
     final cached = _outboundNames;
     if (cached != null && cached.digest == digest) {
       return cached.names;
     }
-    final outbounds = await core.getProfileOutbounds(profileId);
+    final outbounds = await core.getProfileOutbounds(profileId, source: source);
     final names = outboundNamesOf(outbounds);
     _outboundNames = (digest: digest, names: names);
     return names;

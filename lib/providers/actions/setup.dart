@@ -67,6 +67,7 @@ class SetupAction extends _$SetupAction
   @override
   void build() {
     ref.onDispose(_runtime.stop);
+    ref.onDispose(_applier.directory.dispose);
     ref.listen(trafficsProvider, (_, _) => _runtime.tickWithTraffic());
     ref.listen(appVisibleProvider, (_, _) => _syncRuntimeTicker());
     ref.listen(screensSeenProvider, (_, _) => _syncRuntimeTicker());
@@ -173,7 +174,10 @@ class SetupAction extends _$SetupAction
   bool get wantsRunning => ref.read(isStartProvider) || _resumeOnRestart;
 
   /// The lost session gets no stop; work begun for the old run stops counting.
+  Future<void> refreshDirectory() => _applier.directory.refresh();
+
   void onCoreLost() {
+    _applier.directory.disconnected();
     if (_runtime.startTime == null) {
       return;
     }
@@ -740,10 +744,15 @@ class SetupAction extends _$SetupAction
 
   /// With a base, [BuiltProfile.yaml] is only the overlay the Core applies.
   Future<BuiltProfile> getProfile({
+    String? source,
     required SetupState setupState,
     required ConfigInputs inputs,
   }) {
-    return _profileBuilder.build(setupState: setupState, inputs: inputs);
+    return _profileBuilder.build(
+      setupState: setupState,
+      inputs: inputs,
+      source: source,
+    );
   }
 
   Future<String> getProfileWithId(int profileId) async {

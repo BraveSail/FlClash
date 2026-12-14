@@ -114,6 +114,13 @@ class _AppStateManagerState extends ConsumerState<AppStateManager>
   Future<void> didChangeAppLifecycleState(AppLifecycleState state) async {
     _updateVisible(state);
     if (state == AppLifecycleState.resumed) {
+      if (hubOrigin != null) {
+        unawaited(
+          globalState.safeRun(
+            () => ref.read(setupActionProvider.notifier).refreshDirectory(),
+          ),
+        );
+      }
       unawaited(ref.read(locationPermissionsProvider.notifier).refresh());
       // A certificate removed meanwhile stops decryption before the next start.
       if (ref.read(patchClashConfigProvider).mitm.enable) {

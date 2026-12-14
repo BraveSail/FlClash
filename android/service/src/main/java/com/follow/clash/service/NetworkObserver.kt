@@ -24,6 +24,7 @@ private data class NetworkInfo(
     @Volatile var losingUntilMillis: Long = 0,
     @Volatile var dnsList: List<InetAddress> = emptyList(),
     @Volatile var addresses: Set<String> = emptySet(),
+    @Volatile var directoryAddresses: List<String> = emptyList(),
 ) {
     val priorityPenalty: Int
         get() = if (losingUntilMillis > System.currentTimeMillis()) 10 else 0
@@ -56,6 +57,17 @@ fun dialableAddresses(addresses: List<AssignedAddress>): Set<String> = addresses
 
 // Outlives every service run: the Core also tests delays and updates providers
 // while stopped, and a `system` nameserver has no upstream until DNS arrives here.
+fun endpointAddresses(links: List<AssignedAddress>): List<String> =
+    links.asSequence()
+        .filterNot {
+            it.address.isAnyLocalAddress || it.address.isLoopbackAddress ||
+                it.address.isLinkLocalAddress || it.address.isMulticastAddress
+        }
+        .sortedByDescending { it.temporary }
+        .mapNotNull { it.address.hostAddress?.substringBefore('%') }
+        .distinct()
+        .toList()
+
 object NetworkObserver {
 
     private val networkInfos = ConcurrentHashMap<Network, NetworkInfo>()
@@ -115,6 +127,9 @@ object NetworkObserver {
             networkInfos[network]?.apply {
                 dnsList = linkProperties.dnsServers
                 addresses = dialableAddresses(linkProperties)
+                directoryAddresses = endpointAddresses(linkProperties.linkAddresses.map {
+                    AssignedAddress(it.address, it.prefixLength, it.flags and OsConstants.IFA_F_TEMPORARY != 0)
+                })
             }
             scheduleUpdateDns()
         }
@@ -169,6 +184,7 @@ object NetworkObserver {
             currentDnsList = dnsList
             Core.updateDns(dnsList)
         }
+        Core.updateDirectoryAddresses(preferred?.value?.directoryAddresses.orEmpty())
         val next = preferred?.let { PhysicalNetwork(it.key, it.value.addresses) }
         if (next != physical) {
             physical = next

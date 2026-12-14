@@ -2,6 +2,7 @@ package com.follow.clash.plugins
 
 import com.follow.clash.service.AssignedAddress
 import com.follow.clash.service.dialableAddresses
+import com.follow.clash.service.endpointAddresses
 import java.net.InetAddress
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -19,6 +20,16 @@ class NetworkReportsTest {
         dialableAddresses(
             addresses.map { AssignedAddress(InetAddress.getByName(it.first), it.second, temporary) },
         )
+
+    @Test
+    fun `temporary IPv6 rotation reports host addresses under the same prefix`() {
+        fun address(text: String) = AssignedAddress(InetAddress.getByName(text), 64, true)
+        val first = address("2001:db8::17")
+        val second = address("2001:db8::18")
+        assertEquals(dialableAddresses(listOf(first)), dialableAddresses(listOf(second)))
+        assertEquals(listOf(first.address.hostAddress), endpointAddresses(listOf(first, address("fe80::1"), address("::1"))))
+        assertEquals(listOf(second.address.hostAddress), endpointAddresses(listOf(second)))
+    }
 
     @Test
     fun `reports the first snapshot once however often the network repeats it`() {
