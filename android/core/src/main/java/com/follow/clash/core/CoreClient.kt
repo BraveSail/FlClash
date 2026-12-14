@@ -187,8 +187,11 @@ class CoreClient(
                 live.watches[id] =
                     Watch(callId) { batch ->
                         val elements = if (batch is JsonArray) batch.toList() else listOf(batch)
-                        elements.forEach(onEvent)
-                        notify(live, "\$/credit", mapOf("sub" to id, "n" to 1))
+                        for (item in elements) {
+                            if (closed.get()) return@Watch
+                            onEvent(item)
+                        }
+                        if (!closed.get()) notify(live, "\$/credit", mapOf("sub" to id, "n" to 1))
                     }
                 sub.set(id)
                 if (closed.get()) live.watches.remove(id)
@@ -363,6 +366,7 @@ class CoreClient(
         message: JsonObject,
     ) {
         val entry = live.pending[id] ?: return
+        if (entry.result.isDone) return
         val error = message.getAsJsonObject("error")
         if (error != null) {
             entry.result.completeExceptionally(failure(error))

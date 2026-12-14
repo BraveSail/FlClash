@@ -373,7 +373,7 @@ class CoreClientTest {
             })
         val lost = CountDownLatch(1)
         val seen = CopyOnWriteArrayList<Int>()
-        client.watch("traffic.watch", emptyMap(), { lost.countDown() }) { seen.add(1) }
+        client.watch("traffic.watch", emptyMap(), { lost.countDown() }, { seen.add(0) }) { seen.add(1) }
         assertTrue(ending.await(5, TimeUnit.SECONDS))
 
         core.push("""{"jsonrpc":"2.0","id":${core.idOf("traffic.watch")},$OPENED}""")
@@ -382,6 +382,22 @@ class CoreClientTest {
         core.push("""{"jsonrpc":"2.0","method":"${'$'}/event","params":{"sub":7,"seq":1,"data":[{}]}}""")
 
         assertTrue(seen.isEmpty())
+    }
+
+    @Test
+    fun `closing a watch during a batch stops the remaining events`() {
+        val core = FakeCore { _, _ -> OPENED }
+        val client = CoreClient(core)
+        val seen = mutableListOf<Int>()
+        lateinit var handle: AutoCloseable
+        handle = client.watch("traffic.watch", emptyMap()) {
+            seen.add(it.asInt)
+            handle.close()
+        }
+        core.push("""{"jsonrpc":"2.0","method":"${'$'}/event","params":{"sub":7,"seq":1,"data":[1,2]}}""")
+        assertEquals(listOf(1), seen)
+        assertEquals(listOf(core.idOf("traffic.watch")), core.cancelled())
+        assertFalse(core.methods().contains("\$/credit"))
     }
 
     @Test
